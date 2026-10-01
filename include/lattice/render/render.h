@@ -104,6 +104,9 @@ class CommandList final {
   }
 
   bool valid() const noexcept { return handle_ != nullptr; }
+  ::lattice_render_command_list *native_handle() const noexcept {
+    return handle_;
+  }
   void clear() noexcept { ::lattice_render_command_list_clear(handle_); }
   size_t size() const noexcept {
     return ::lattice_render_command_list_count(handle_);
