@@ -1,0 +1,39 @@
+# lattice-render
+
+`lattice-render` is the platform independent render command library for the
+LatticeDesktop project family. It provides an installed, versioned C API for
+building validated command lists that graphics backends can consume. It has no
+Vulkan, Wayland, window-system, or audio dependency.
+
+The first API version supports clear-color, rectangle, text, and spectrum-bar
+commands. Command lists own copies of emitted text and spectrum data. Data
+returned by `lattice_render_command_list_get()` stays valid until the list is
+changed or destroyed.
+
+## Build and install
+
+```sh
+meson setup builddir --prefix=/usr/local
+meson compile -C builddir
+meson install -C builddir
+```
+
+Installation provides `liblattice-render.so`,
+`include/lattice/render/render.h`, and the `lattice-render` pkg-config module.
+Consumers can find the dependency with Meson:
+
+```meson
+render_dep = dependency('lattice-render', version: '>= 0.1.0')
+```
+
+## API lifecycle
+
+Initialize a command with `struct_size = sizeof(command)` and a command type
+from `lattice_render_command_type_v1`. Then create a list, emit commands, read
+them by index, and destroy the list. `emit()` copies string and spectrum data;
+the input buffers only need to remain valid for the duration of the call.
+
+The exported ABI is identified by `LATTICE_RENDER_ABI_VERSION`. Public
+functions and command structures use the `_v1` suffix where their layout is
+part of the ABI. The library uses a shared object ABI version and explicit
+symbol visibility.
