@@ -10,6 +10,12 @@ commands. Command lists own copies of emitted text and spectrum data. Data
 returned by `lattice_render_command_list_get()` stays valid until the list is
 changed or destroyed.
 
+Commands also carry a generic numeric `target_id` and an uninterpreted
+`user_tag`. The library stores these values without assigning window-system or
+graphics-backend meaning to them; it does not own or dereference `user_tag`.
+The C++ header provides a small RAII
+`lattice::render::CommandList` wrapper over the same C ABI.
+
 ## Build and install
 
 ```sh

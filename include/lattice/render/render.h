@@ -35,6 +35,9 @@ typedef enum lattice_render_command_type_v1 {
 typedef struct lattice_render_command_v1 {
   uint32_t struct_size;
   uint32_t type;
+  /* Generic routing metadata; the library stores these without interpreting them. */
+  uint64_t target_id;
+  void *user_tag;
   float color[4];
   float x;
   float y;
@@ -76,6 +79,51 @@ LATTICE_RENDER_API int lattice_render_command_list_get(
 
 #ifdef __cplusplus
 }
+
+#include <utility>
+
+namespace lattice::render {
+
+using Command = ::lattice_render_command_v1;
+
+class CommandList final {
+ public:
+  CommandList() noexcept : handle_(::lattice_render_command_list_create()) {}
+  ~CommandList() { ::lattice_render_command_list_destroy(handle_); }
+
+  CommandList(const CommandList &) = delete;
+  CommandList &operator=(const CommandList &) = delete;
+
+  CommandList(CommandList &&other) noexcept
+      : handle_(std::exchange(other.handle_, nullptr)) {}
+  CommandList &operator=(CommandList &&other) noexcept {
+    if (this == &other) return *this;
+    ::lattice_render_command_list_destroy(handle_);
+    handle_ = std::exchange(other.handle_, nullptr);
+    return *this;
+  }
+
+  bool valid() const noexcept { return handle_ != nullptr; }
+  void clear() noexcept { ::lattice_render_command_list_clear(handle_); }
+  size_t size() const noexcept {
+    return ::lattice_render_command_list_count(handle_);
+  }
+  bool emit(const Command &command) noexcept {
+    auto value = command;
+    value.struct_size = sizeof(value);
+    return ::lattice_render_command_list_emit(handle_, &value) != 0;
+  }
+  bool get(size_t index, Command *command) const noexcept {
+    if (command == nullptr) return false;
+    command->struct_size = sizeof(*command);
+    return ::lattice_render_command_list_get(handle_, index, command) != 0;
+  }
+
+ private:
+  ::lattice_render_command_list *handle_ = nullptr;
+};
+
+}  // namespace lattice::render
 #endif
 
 #endif

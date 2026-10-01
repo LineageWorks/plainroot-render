@@ -109,8 +109,9 @@ int lattice_render_command_list_emit(lattice_render_command_list *list,
   try {
     OwnedCommand owned;
     owned.value = *command;
-    if (command->text != nullptr) owned.text = command->text;
-    if (command->spectrum != nullptr)
+    if (command->type == LATTICE_RENDER_COMMAND_TEXT)
+      owned.text = command->text;
+    if (command->type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS)
       owned.spectrum.assign(command->spectrum,
                             command->spectrum + command->spectrum_count);
     owned.value.text = owned.text.empty() ? nullptr : owned.text.c_str();
