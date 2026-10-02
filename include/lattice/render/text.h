@@ -66,6 +66,7 @@ typedef struct lattice_render_text_metrics_v1 {
   float advance_y;
   float ascent;
   float descent;
+  /* Font line advance is ascent + descent + line_gap. */
   float line_gap;
   /* Union of unhinted glyph ink bounds; zero for a run without ink. */
   float ink_x;

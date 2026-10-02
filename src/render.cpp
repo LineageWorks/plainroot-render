@@ -101,9 +101,10 @@ bool valid_command_v2(const lattice_render_command_v2& command) {
       command.base.struct_size < sizeof(command.base)) return false;
   if (command.base.type >= LATTICE_RENDER_COMMAND_CLEAR_COLOR &&
       command.base.type <= LATTICE_RENDER_COMMAND_SPECTRUM_BARS)
-    return valid_command(command.base);
+    return command.image_id == 0 && command.layout == nullptr &&
+           valid_command(command.base);
   if (command.base.type == LATTICE_RENDER_COMMAND_IMAGE) {
-    if (command.image_id == 0 ||
+    if (command.image_id == 0 || command.layout != nullptr ||
         !finite_rect(command.base.x, command.base.y, command.base.width,
                      command.base.height) ||
         (command.base.has_clip != 0 &&
@@ -123,7 +124,8 @@ bool valid_command_v2(const lattice_render_command_v2& command) {
                        });
   }
   if (command.base.type == LATTICE_RENDER_COMMAND_TEXT_LAYOUT) {
-    return command.layout != nullptr && std::isfinite(command.base.x) &&
+    return command.image_id == 0 && command.layout != nullptr &&
+           std::isfinite(command.base.x) &&
            std::isfinite(command.base.y) &&
            std::all_of(std::begin(command.base.color),
                        std::end(command.base.color), [](float value) {

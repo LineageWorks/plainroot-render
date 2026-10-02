@@ -32,9 +32,12 @@ typedef enum lattice_render_command_type_v1 {
   LATTICE_RENDER_COMMAND_RECTANGLE = 2,
   LATTICE_RENDER_COMMAND_TEXT = 3,
   LATTICE_RENDER_COMMAND_SPECTRUM_BARS = 4,
+} lattice_render_command_type_v1;
+
+typedef enum lattice_render_command_type_v2 {
   LATTICE_RENDER_COMMAND_IMAGE = 5,
   LATTICE_RENDER_COMMAND_TEXT_LAYOUT = 6,
-} lattice_render_command_type_v1;
+} lattice_render_command_type_v2;
 
 /* Input strings and spectrum arrays are copied by emit(). */
 typedef struct lattice_render_command_v1 {
