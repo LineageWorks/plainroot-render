@@ -58,13 +58,13 @@ implements those command types; image IDs are scoped to the creating renderer.
 
 ## Current limits and UI direction
 
-The command list is not internally synchronized; callers must serialize
-mutation and reading. This is a scene-command foundation, not a complete
-display-list or UI contract. Before broad use by `lattice-ui`, add explicit
-coordinate and scale semantics, per-target frame transactions, generic
-image-resource commands, and a text layout/shaping boundary. Keep window-system
-and GPU resource handles out of this library so other rendering backends and
-headless consumers can use it.
+Command lists are not internally synchronized; callers must serialize mutation
+and reading. This is a scene-command foundation, not a complete display-list
+or UI toolkit. It defines generic image handles, shaped text layouts, and
+commands; the graphics backend defines resource ownership and frame submission
+while preserving these neutral command types. Keep window-system and GPU
+resource handles out of this library so other backends and headless consumers
+can use it.
 
 ## Reusable text layouts
 
@@ -83,7 +83,8 @@ those glyph IDs without reshaping. Glyph origins use a baseline at `(0, 0)`,
 with positive x to the right and positive y down. Shaping uses unhinted font
 units scaled to logical units, so output scale does not change layout metrics;
 renderers apply output scale when rasterizing. Rasterized ink may differ from
-these unhinted bounds because of pixel rounding and hinting.
+these unhinted bounds because of pixel rounding and hinting. Line advance is
+`ascent + descent + line_gap`; ink bounds remain separate from advance bounds.
 
 Version 1 handles one horizontal run in one font and one script, with the
 font's default variation coordinates and shaping features. Invalid UTF-8,
