@@ -53,3 +53,31 @@ coordinate and scale semantics, per-target frame transactions, generic
 image-resource commands, and a text layout/shaping boundary. Keep window-system
 and GPU resource handles out of this library so other rendering backends and
 headless consumers can use it.
+
+## Reusable text layouts
+
+`<lattice/render/text.h>` provides an additive version 1 text ABI using
+HarfBuzz (required version 2.8.2 or later). Create an immutable context from
+OpenType font bytes and a collection face index, then create immutable layouts
+from UTF-8, a logical font size, explicit LTR/RTL direction, and optional script
+and language. A layout owns its text and retains the copied font independently
+of the original buffers and context. Layout references can be retained by
+command lists and submitted frames.
+
+The layout exposes positioned glyph IDs, UTF-8 byte clusters, advance and font
+metrics, and a union of ink bounds. Its font query exposes the exact font bytes
+and face index, with a process-local identity for raster caches. Renderers draw
+those glyph IDs without reshaping. Glyph origins use a baseline at `(0, 0)`,
+with positive x to the right and positive y down. Shaping uses unhinted font
+units scaled to logical units, so output scale does not change layout metrics;
+renderers apply output scale when rasterizing. Rasterized ink may differ from
+these unhinted bounds because of pixel rounding and hinting.
+
+Version 1 handles one horizontal run in one font and one script, with the
+font's default variation coordinates and shaping features. Invalid UTF-8,
+control characters, and line separators are rejected. Missing characters use
+glyph zero, and empty runs are supported. `lattice-ui` owns paragraph bidi
+resolution, fallback selection, line breaking, wrapping, alignment, and caret
+navigation. Byte clusters describe shaping associations and are not a complete
+caret or hit-testing interface. Immutable contexts/layouts can be used from
+multiple threads; destruction must not race access to the same reference.
