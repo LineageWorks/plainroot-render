@@ -23,12 +23,17 @@ extern "C" {
 #define LATTICE_RENDER_ABI_VERSION 1u
 
 typedef struct lattice_render_command_list lattice_render_command_list;
+typedef struct lattice_render_command_list_v2 lattice_render_command_list_v2;
+typedef struct lattice_render_text_layout lattice_render_text_layout;
+typedef uint64_t lattice_render_image_id;
 
 typedef enum lattice_render_command_type_v1 {
   LATTICE_RENDER_COMMAND_CLEAR_COLOR = 1,
   LATTICE_RENDER_COMMAND_RECTANGLE = 2,
   LATTICE_RENDER_COMMAND_TEXT = 3,
   LATTICE_RENDER_COMMAND_SPECTRUM_BARS = 4,
+  LATTICE_RENDER_COMMAND_IMAGE = 5,
+  LATTICE_RENDER_COMMAND_TEXT_LAYOUT = 6,
 } lattice_render_command_type_v1;
 
 /* Input strings and spectrum arrays are copied by emit(). */
@@ -58,6 +63,18 @@ typedef struct lattice_render_command_v1 {
   uint32_t spectrum_count;
 } lattice_render_command_v1;
 
+/* Additive extension. `base` retains the v1 geometry, color, clip, and target
+ * fields. IMAGE uses image_id and normalized UVs. TEXT_LAYOUT uses the
+ * immutable backend-neutral layout at base.x/base.y, where y is the baseline.
+ * Coordinates are top-left-origin logical units and +Y points down. */
+typedef struct lattice_render_command_v2 {
+  uint32_t struct_size;
+  lattice_render_command_v1 base;
+  lattice_render_image_id image_id;
+  float uv[4];
+  lattice_render_text_layout *layout;
+} lattice_render_command_v2;
+
 LATTICE_RENDER_API uint32_t lattice_render_abi_version(void);
 LATTICE_RENDER_API int lattice_render_command_validate_v1(
     const lattice_render_command_v1 *command);
@@ -76,6 +93,23 @@ LATTICE_RENDER_API int lattice_render_command_list_emit(
 LATTICE_RENDER_API int lattice_render_command_list_get(
     const lattice_render_command_list *list, size_t index,
     lattice_render_command_v1 *command);
+LATTICE_RENDER_API lattice_render_command_list_v2 *
+lattice_render_command_list_v2_create(void);
+LATTICE_RENDER_API void lattice_render_command_list_v2_destroy(
+    lattice_render_command_list_v2 *list);
+LATTICE_RENDER_API void lattice_render_command_list_v2_clear(
+    lattice_render_command_list_v2 *list);
+LATTICE_RENDER_API size_t lattice_render_command_list_v2_count(
+    const lattice_render_command_list_v2 *list);
+LATTICE_RENDER_API int lattice_render_command_v2_validate(
+    const lattice_render_command_v2 *command);
+LATTICE_RENDER_API int lattice_render_command_list_v2_emit(
+    lattice_render_command_list_v2 *list,
+    const lattice_render_command_v2 *command);
+/* Returned payload pointers and layout handles are borrowed until mutation. */
+LATTICE_RENDER_API int lattice_render_command_list_v2_get(
+    const lattice_render_command_list_v2 *list, size_t index,
+    lattice_render_command_v2 *command);
 
 #ifdef __cplusplus
 }

@@ -44,6 +44,18 @@ functions and command structures use the `_v1` suffix where their layout is
 part of the ABI. The library uses a shared object ABI version and explicit
 symbol visibility.
 
+The additive `lattice_render_command_v2` list supports image draws using a
+renderer-owned `lattice_render_image_id` and normalized source UVs, plus text
+draws using immutable `lattice_render_text_layout` objects from
+`<lattice/render/text.h>`. Extended lists retain text layouts and copy any
+string or spectrum payloads. A v2 layout command places the run at `base.x,
+base.y`, with `y` as the baseline. The owning graphics API defines the
+coordinate units and scale applied to a submitted frame.
+
+The v1 command list remains frozen and does not accept image or layout command
+types. Consumers should pair v2 commands with a renderer that advertises and
+implements those command types; image IDs are scoped to the creating renderer.
+
 ## Current limits and UI direction
 
 The command list is not internally synchronized; callers must serialize
