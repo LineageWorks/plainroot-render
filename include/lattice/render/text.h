@@ -8,6 +8,9 @@ extern "C" {
 #endif
 
 #define LATTICE_RENDER_TEXT_ABI_VERSION 1u
+#define LATTICE_RENDER_TEXT_TAG(a, b, c, d) \
+  (((uint32_t)(uint8_t)(a) << 24) | ((uint32_t)(uint8_t)(b) << 16) | \
+   ((uint32_t)(uint8_t)(c) << 8) | (uint32_t)(uint8_t)(d))
 
 typedef struct lattice_render_text_context lattice_render_text_context;
 typedef struct lattice_render_text_layout lattice_render_text_layout;
@@ -26,6 +29,24 @@ typedef struct lattice_render_text_context_options_v1 {
   size_t font_data_size;
   uint32_t face_index;
 } lattice_render_text_context_options_v1;
+
+/* OpenType variation coordinate in user design units, such as 650 for `wght`.
+ * Tags use the OpenType four-byte, most-significant-byte-first encoding. */
+typedef struct lattice_render_text_variation_v1 {
+  uint32_t axis_tag;
+  float value;
+} lattice_render_text_variation_v1;
+
+/* Additive context options. Each axis may appear once; coordinates must be
+ * finite and within the font axis range. Unspecified axes use font defaults. */
+typedef struct lattice_render_text_context_options_v2 {
+  uint32_t struct_size;
+  const void *font_data;
+  size_t font_data_size;
+  uint32_t face_index;
+  const lattice_render_text_variation_v1 *variations;
+  size_t variation_count;
+} lattice_render_text_context_options_v2;
 
 /* One horizontal, single-font, single-script UTF-8 run. The caller resolves
  * bidi paragraphs, fallback, line breaking, tabs, and wrapping. Invalid UTF-8,
@@ -86,6 +107,18 @@ typedef struct lattice_render_text_font_v1 {
   uint32_t face_index;
 } lattice_render_text_font_v1;
 
+/* V2 font information includes the context's copied variation coordinates.
+ * The variation pointer is borrowed for as long as the layout is alive. */
+typedef struct lattice_render_text_font_v2 {
+  uint32_t struct_size;
+  uint64_t font_id;
+  const void *data;
+  size_t data_size;
+  uint32_t face_index;
+  const lattice_render_text_variation_v1 *variations;
+  size_t variation_count;
+} lattice_render_text_font_v2;
+
 /* Creation returns NULL on invalid input, unsupported font or allocation
  * failure. Queries return 1 on success and 0 on invalid arguments. Initialize
  * query structs with struct_size = sizeof(struct). No exceptions cross C ABI.
@@ -95,6 +128,9 @@ typedef struct lattice_render_text_font_v1 {
 LATTICE_RENDER_API lattice_render_text_context *
 lattice_render_text_context_create_v1(
     const lattice_render_text_context_options_v1 *options);
+LATTICE_RENDER_API lattice_render_text_context *
+lattice_render_text_context_create_v2(
+    const lattice_render_text_context_options_v2 *options);
 LATTICE_RENDER_API void lattice_render_text_context_destroy(
     lattice_render_text_context *context);
 LATTICE_RENDER_API lattice_render_text_layout *
@@ -118,6 +154,9 @@ LATTICE_RENDER_API int lattice_render_text_layout_glyph_v1(
 LATTICE_RENDER_API int lattice_render_text_layout_font_v1(
     const lattice_render_text_layout *layout,
     lattice_render_text_font_v1 *font);
+LATTICE_RENDER_API int lattice_render_text_layout_font_v2(
+    const lattice_render_text_layout *layout,
+    lattice_render_text_font_v2 *font);
 /* Returns borrowed text (also NUL terminated), optionally setting byte length. */
 LATTICE_RENDER_API const char *lattice_render_text_layout_utf8(
     const lattice_render_text_layout *layout, uint32_t *length);

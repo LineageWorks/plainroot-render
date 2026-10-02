@@ -68,13 +68,19 @@ can use it.
 
 ## Reusable text layouts
 
-`<lattice/render/text.h>` provides an additive version 1 text ABI using
-HarfBuzz (required version 2.8.2 or later). Create an immutable context from
-OpenType font bytes and a collection face index, then create immutable layouts
-from UTF-8, a logical font size, explicit LTR/RTL direction, and optional script
-and language. A layout owns its text and retains the copied font independently
-of the original buffers and context. Layout references can be retained by
-command lists and submitted frames.
+`<lattice/render/text.h>` provides an additive text ABI using HarfBuzz
+(required version 2.8.2 or later). Create an immutable context from OpenType
+font bytes and a collection face index, then create immutable layouts from
+UTF-8, a logical font size, explicit LTR/RTL direction, and optional script and
+language. The v2 context API also accepts OpenType variation-axis coordinates
+in design units, such as `wght=650` or `opsz=14`; each axis can be specified
+once, and values must be within the font's supported range. Unspecified axes
+use their font defaults. Version 1 contexts continue to use default axes.
+
+A layout owns its text and retains the copied font independently of the
+original buffers and context. Layout references can be retained by command
+lists and submitted frames. The v2 font query exposes the same copied variation
+coordinates to render backends so glyph rasterization matches shaping.
 
 The layout exposes positioned glyph IDs, UTF-8 byte clusters, advance and font
 metrics, and a union of ink bounds. Its font query exposes the exact font bytes
@@ -87,7 +93,9 @@ these unhinted bounds because of pixel rounding and hinting. Line advance is
 `ascent + descent + line_gap`; ink bounds remain separate from advance bounds.
 
 Version 1 handles one horizontal run in one font and one script, with the
-font's default variation coordinates and shaping features. Invalid UTF-8,
+font's default variation coordinates and shaping features. The v2 context can
+select variable-axis coordinates but does not yet expose per-run OpenType
+shaping-feature overrides. Invalid UTF-8,
 control characters, and line separators are rejected. Missing characters use
 glyph zero, and empty runs are supported. `lattice-ui` owns paragraph bidi
 resolution, fallback selection, line breaking, wrapping, alignment, and caret

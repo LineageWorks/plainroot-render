@@ -16,6 +16,7 @@ render_library = library(
   'lattice-render',
   'src/render.cpp',
   'src/text.cpp',
+  'src/text_layout.cpp',
   dependencies: harfbuzz_dep,
   include_directories: include_directories('include'),
   cpp_args: ['-DLATTICE_RENDER_BUILD', '-fvisibility-inlines-hidden'],
