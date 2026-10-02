@@ -43,3 +43,13 @@ The exported ABI is identified by `LATTICE_RENDER_ABI_VERSION`. Public
 functions and command structures use the `_v1` suffix where their layout is
 part of the ABI. The library uses a shared object ABI version and explicit
 symbol visibility.
+
+## Current limits and UI direction
+
+The command list is not internally synchronized; callers must serialize
+mutation and reading. This is a scene-command foundation, not a complete
+display-list or UI contract. Before broad use by `lattice-ui`, add explicit
+coordinate and scale semantics, per-target frame transactions, generic
+image-resource commands, and a text layout/shaping boundary. Keep window-system
+and GPU resource handles out of this library so other rendering backends and
+headless consumers can use it.

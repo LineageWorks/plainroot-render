@@ -42,7 +42,8 @@ bool valid_command(const lattice_render_command_v1 &command) {
                    }))
     return false;
   if (command.type == LATTICE_RENDER_COMMAND_RECTANGLE &&
-      !finite_rect(command.x, command.y, command.width, command.height))
+      (!finite_rect(command.x, command.y, command.width, command.height) ||
+       !std::isfinite(command.corner_radius) || command.corner_radius < 0.0F))
     return false;
   if (command.type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS &&
       (!finite_rect(command.x, command.y, command.width, command.height) ||
