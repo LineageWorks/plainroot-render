@@ -32,3 +32,30 @@ struct lattice_render_text_layout {
   std::vector<lattice_render_text_glyph_v1> glyphs;
   lattice_render_text_metrics_v1 metrics{};
 };
+
+struct lattice_render_text_paragraph_layout {
+  struct Fragment {
+    size_t run_index = 0;
+    size_t source_offset = 0;
+    size_t source_length = 0;
+    size_t line_index = 0;
+    float x = 0.0F;
+    float baseline = 0.0F;
+    lattice_render_text_layout* layout = nullptr;
+  };
+  struct Line {
+    float width = 0.0F;
+    float height = 0.0F;
+    float baseline = 0.0F;
+  };
+
+  std::vector<Fragment> fragments;
+  std::vector<Line> lines;
+  float width = 0.0F;
+  float height = 0.0F;
+
+  ~lattice_render_text_paragraph_layout() {
+    for (auto& fragment : fragments)
+      lattice_render_text_layout_destroy(fragment.layout);
+  }
+};

@@ -1,0 +1,328 @@
+#include <lattice/render/text.h>
+
+#include "text_internal.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+
+struct Token {
+  size_t run_index = 0;
+  size_t offset = 0;
+  size_t length = 0;
+  bool whitespace = false;
+  bool line_break = false;
+  lattice_render_text_layout* layout = nullptr;
+  lattice_render_text_metrics_v1 metrics{};
+
+  Token() = default;
+  Token(const Token&) = delete;
+  Token& operator=(const Token&) = delete;
+  Token(Token&& other) noexcept
+      : run_index(other.run_index), offset(other.offset),
+        length(other.length), whitespace(other.whitespace),
+        line_break(other.line_break),
+        layout(std::exchange(other.layout, nullptr)), metrics(other.metrics) {}
+  Token& operator=(Token&& other) noexcept {
+    if (this == &other) return *this;
+    lattice_render_text_layout_destroy(layout);
+    run_index = other.run_index;
+    offset = other.offset;
+    length = other.length;
+    whitespace = other.whitespace;
+    line_break = other.line_break;
+    layout = std::exchange(other.layout, nullptr);
+    metrics = other.metrics;
+    return *this;
+  }
+  ~Token() { lattice_render_text_layout_destroy(layout); }
+};
+
+uint32_t decode_utf8(const char* text, size_t length, size_t* offset) {
+  const auto first = static_cast<unsigned char>(text[*offset]);
+  uint32_t value = first;
+  size_t extra = 0;
+  if (first >= 0xf0) {
+    value &= 0x07;
+    extra = 3;
+  } else if (first >= 0xe0) {
+    value &= 0x0f;
+    extra = 2;
+  } else if (first >= 0xc0) {
+    value &= 0x1f;
+    extra = 1;
+  }
+  for (size_t index = 0; index < extra && *offset + 1 < length; ++index) {
+    value = (value << 6) |
+            (static_cast<unsigned char>(text[++*offset]) & 0x3f);
+  }
+  ++*offset;
+  return value;
+}
+
+bool is_break_space(uint32_t codepoint) {
+  return codepoint == 0x20 || codepoint == 0x1680 ||
+         (codepoint >= 0x2000 && codepoint <= 0x200a) ||
+         codepoint == 0x205f || codepoint == 0x3000;
+}
+
+bool collect_tokens(const lattice_render_text_context* context,
+                    const lattice_render_text_paragraph_options_v1* options,
+                    const lattice_render_text_run_v1* runs, size_t run_count,
+                    std::vector<Token>* tokens) {
+  for (size_t run_index = 0; run_index < run_count; ++run_index) {
+    const auto& run = runs[run_index];
+    if (run.struct_size != sizeof(run) ||
+        (run.utf8_length != 0 && run.utf8 == nullptr))
+      return false;
+    const std::string_view text(run.utf8 == nullptr ? "" : run.utf8,
+                                run.utf8_length);
+    size_t offset = 0;
+    while (offset < text.size()) {
+      const size_t start = offset;
+      const uint32_t codepoint = decode_utf8(text.data(), text.size(), &offset);
+      if (codepoint == '\n' || codepoint == '\r') {
+        if (codepoint == '\r' && offset < text.size() && text[offset] == '\n')
+          ++offset;
+        Token token;
+        token.run_index = run_index;
+        token.offset = start;
+        token.length = offset - start;
+        token.line_break = true;
+        tokens->push_back(std::move(token));
+        continue;
+      }
+      const bool whitespace = is_break_space(codepoint);
+      size_t end = offset;
+      while (end < text.size()) {
+        size_t next = end;
+        const uint32_t next_codepoint =
+            decode_utf8(text.data(), text.size(), &next);
+        if (next_codepoint == '\n' || next_codepoint == '\r' ||
+            is_break_space(next_codepoint) != whitespace)
+          break;
+        end = next;
+      }
+      Token token;
+      token.run_index = run_index;
+      token.offset = start;
+      token.length = end - start;
+      token.whitespace = whitespace;
+      if (!whitespace) {
+        std::string_view part = text.substr(token.offset, token.length);
+        lattice_render_text_layout_options_v1 layout_options{};
+        layout_options.struct_size = sizeof(layout_options);
+        layout_options.utf8 = part.data();
+        layout_options.utf8_length = static_cast<uint32_t>(part.size());
+        layout_options.font_size = options->font_size;
+        layout_options.direction = options->direction;
+        layout_options.script_tag = options->script_tag;
+        layout_options.language = options->language;
+        token.layout = lattice_render_text_layout_create_v1(context,
+                                                            &layout_options);
+        if (token.layout == nullptr) return false;
+        token.metrics.struct_size = sizeof(token.metrics);
+        if (!lattice_render_text_layout_metrics_v1(token.layout,
+                                                   &token.metrics)) {
+          lattice_render_text_layout_destroy(token.layout);
+          return false;
+        }
+      }
+      tokens->push_back(std::move(token));
+      offset = end;
+    }
+  }
+  return true;
+}
+
+void finish_line(lattice_render_text_paragraph_layout* paragraph,
+                 std::vector<Token>* current, float line_spacing) {
+  float ascent = 0.0F;
+  float descent = 0.0F;
+  float line_gap = 0.0F;
+  float x = 0.0F;
+  for (const auto& token : *current) {
+    if (token.layout == nullptr) continue;
+    ascent = std::max(ascent, token.metrics.ascent);
+    descent = std::max(descent, token.metrics.descent);
+    line_gap = std::max(line_gap, token.metrics.line_gap);
+  }
+  const size_t line_index = paragraph->lines.size();
+  const float line_height = ascent + descent + line_gap;
+  const float line_top = paragraph->height;
+  for (auto& token : *current) {
+    if (token.layout == nullptr) continue;
+    lattice_render_text_paragraph_layout::Fragment fragment;
+    fragment.run_index = token.run_index;
+    fragment.source_offset = token.offset;
+    fragment.source_length = token.length;
+    fragment.line_index = line_index;
+    fragment.x = x;
+    fragment.baseline = line_top + ascent;
+    fragment.layout = token.layout;
+    token.layout = nullptr;
+    paragraph->fragments.push_back(fragment);
+    x += token.metrics.advance_x;
+  }
+  paragraph->lines.push_back({x, line_height, line_top + ascent});
+  paragraph->width = std::max(paragraph->width, x);
+  paragraph->height += line_height;
+  if (line_spacing > 0.0F) paragraph->height += line_spacing;
+  current->clear();
+}
+
+}  // namespace
+
+extern "C" {
+
+lattice_render_text_paragraph_layout*
+lattice_render_text_paragraph_layout_create_v1(
+    const lattice_render_text_context* context,
+    const lattice_render_text_paragraph_options_v1* options,
+    const lattice_render_text_run_v1* runs, size_t run_count) {
+  if (context == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      (run_count != 0 && runs == nullptr) ||
+      !std::isfinite(options->max_width) || options->max_width < 0.0F ||
+      !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
+      options->font_size > 4096.0F ||
+      !std::isfinite(options->line_spacing) || options->line_spacing < 0.0F ||
+      (options->direction != LATTICE_RENDER_TEXT_LTR &&
+       options->direction != LATTICE_RENDER_TEXT_RTL))
+    return nullptr;
+  try {
+    std::vector<Token> tokens;
+    if (!collect_tokens(context, options, runs, run_count, &tokens))
+      return nullptr;
+    auto paragraph = std::make_unique<lattice_render_text_paragraph_layout>();
+    std::vector<Token> current;
+    std::vector<Token> pending_space;
+    float current_width = 0.0F;
+    bool has_content = false;
+    auto append_pending = [&]() {
+      for (auto& space : pending_space) {
+        if (space.layout != nullptr) {
+          current_width += space.metrics.advance_x;
+          current.push_back(std::move(space));
+        }
+      }
+      pending_space.clear();
+    };
+    auto discard_pending = [&]() {
+      pending_space.clear();
+    };
+    for (auto& token : tokens) {
+      if (token.line_break) {
+        discard_pending();
+        finish_line(paragraph.get(), &current, options->line_spacing);
+        current_width = 0.0F;
+        has_content = false;
+        continue;
+      }
+      if (token.whitespace) {
+        // Shape spaces with the same contract as words so their width follows
+        // the selected font. Whitespace-only input still produces line boxes.
+        const auto& run = runs[token.run_index];
+        std::string_view part(run.utf8 + token.offset, token.length);
+        lattice_render_text_layout_options_v1 layout_options{};
+        layout_options.struct_size = sizeof(layout_options);
+        layout_options.utf8 = part.data();
+        layout_options.utf8_length = static_cast<uint32_t>(part.size());
+        layout_options.font_size = options->font_size;
+        layout_options.direction = options->direction;
+        layout_options.script_tag = options->script_tag;
+        layout_options.language = options->language;
+        token.layout = lattice_render_text_layout_create_v1(context,
+                                                            &layout_options);
+        if (token.layout == nullptr) {
+          discard_pending();
+          return nullptr;
+        }
+        token.metrics.struct_size = sizeof(token.metrics);
+        if (!lattice_render_text_layout_metrics_v1(token.layout,
+                                                   &token.metrics)) {
+          discard_pending();
+          return nullptr;
+        }
+        pending_space.push_back(std::move(token));
+        continue;
+      }
+      const float pending_width = [&]() {
+        float width = 0.0F;
+        for (const auto& space : pending_space)
+          if (space.layout != nullptr) width += space.metrics.advance_x;
+        return width;
+      }();
+      const float word_width = token.metrics.advance_x;
+      if (options->max_width > 0.0F && has_content &&
+          current_width + pending_width + word_width > options->max_width) {
+        discard_pending();
+        finish_line(paragraph.get(), &current, options->line_spacing);
+        current_width = 0.0F;
+        has_content = false;
+      } else {
+        append_pending();
+      }
+      current_width += word_width;
+      current.push_back(std::move(token));
+      has_content = true;
+    }
+    discard_pending();
+    if (!current.empty() || paragraph->lines.empty())
+      finish_line(paragraph.get(), &current, options->line_spacing);
+    if (!paragraph->lines.empty() && options->line_spacing > 0.0F)
+      paragraph->height -= options->line_spacing;
+    return paragraph.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void lattice_render_text_paragraph_layout_destroy(
+    lattice_render_text_paragraph_layout* paragraph) {
+  delete paragraph;
+}
+
+int lattice_render_text_paragraph_layout_metrics_v1(
+    const lattice_render_text_paragraph_layout* paragraph,
+    lattice_render_text_paragraph_metrics_v1* metrics) {
+  if (paragraph == nullptr || metrics == nullptr ||
+      metrics->struct_size != sizeof(*metrics))
+    return 0;
+  *metrics = {sizeof(*metrics), paragraph->width, paragraph->height,
+              paragraph->lines.size(), paragraph->fragments.size()};
+  return 1;
+}
+
+int lattice_render_text_paragraph_layout_line_v1(
+    const lattice_render_text_paragraph_layout* paragraph, size_t index,
+    lattice_render_text_paragraph_line_v1* line) {
+  if (paragraph == nullptr || line == nullptr ||
+      line->struct_size != sizeof(*line) || index >= paragraph->lines.size())
+    return 0;
+  const auto& source = paragraph->lines[index];
+  *line = {sizeof(*line), source.width, source.height, source.baseline};
+  return 1;
+}
+
+int lattice_render_text_paragraph_layout_fragment_v1(
+    const lattice_render_text_paragraph_layout* paragraph, size_t index,
+    lattice_render_text_paragraph_fragment_v1* fragment) {
+  if (paragraph == nullptr || fragment == nullptr ||
+      fragment->struct_size != sizeof(*fragment) ||
+      index >= paragraph->fragments.size())
+    return 0;
+  const auto& source = paragraph->fragments[index];
+  *fragment = {sizeof(*fragment), source.run_index, source.source_offset,
+               source.source_length, source.line_index, source.x,
+               source.baseline, source.layout};
+  return 1;
+}
+
+}  // extern "C"

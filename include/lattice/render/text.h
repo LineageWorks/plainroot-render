@@ -14,6 +14,8 @@ extern "C" {
 
 typedef struct lattice_render_text_context lattice_render_text_context;
 typedef struct lattice_render_text_layout lattice_render_text_layout;
+typedef struct lattice_render_text_paragraph_layout
+    lattice_render_text_paragraph_layout;
 
 typedef enum lattice_render_text_direction_v1 {
   LATTICE_RENDER_TEXT_LTR = 1,
@@ -96,6 +98,56 @@ typedef struct lattice_render_text_metrics_v1 {
   float ink_height;
 } lattice_render_text_metrics_v1;
 
+/* One source run in a paragraph. Runs are shaped independently, so callers
+ * can apply styles and links to run boundaries without leaking those concepts
+ * into the renderer. The paragraph layout places their shaped fragments on
+ * shared lines and provides source byte ranges for selection and hit-testing. */
+typedef struct lattice_render_text_run_v1 {
+  uint32_t struct_size;
+  const char *utf8;
+  uint32_t utf8_length;
+} lattice_render_text_run_v1;
+
+typedef struct lattice_render_text_paragraph_options_v1 {
+  uint32_t struct_size;
+  float max_width; /* Zero disables wrapping. */
+  float font_size;
+  float line_spacing; /* Additional logical units between lines. */
+  uint32_t direction;
+  uint32_t script_tag;
+  const char *language;
+} lattice_render_text_paragraph_options_v1;
+
+typedef struct lattice_render_text_paragraph_line_v1 {
+  uint32_t struct_size;
+  float width;
+  float height;
+  float baseline;
+} lattice_render_text_paragraph_line_v1;
+
+/* Fragment positions are relative to the paragraph's top-left. The layout is
+ * borrowed from the paragraph and remains valid until it is destroyed. Source
+ * offsets and lengths are UTF-8 byte ranges within the corresponding input
+ * run. Whitespace omitted at a soft-wrap boundary has no fragment. */
+typedef struct lattice_render_text_paragraph_fragment_v1 {
+  uint32_t struct_size;
+  size_t run_index;
+  size_t source_offset;
+  size_t source_length;
+  size_t line_index;
+  float x;
+  float baseline;
+  lattice_render_text_layout *layout;
+} lattice_render_text_paragraph_fragment_v1;
+
+typedef struct lattice_render_text_paragraph_metrics_v1 {
+  uint32_t struct_size;
+  float width;
+  float height;
+  size_t line_count;
+  size_t fragment_count;
+} lattice_render_text_paragraph_metrics_v1;
+
 /* Exact copied source for backend rasterization. font_id is a process-local,
  * nonzero identity shared by layouts made with the same context. It is not a
  * persistent identifier. The borrowed bytes live as long as this layout. */
@@ -160,6 +212,27 @@ LATTICE_RENDER_API int lattice_render_text_layout_font_v2(
 /* Returns borrowed text (also NUL terminated), optionally setting byte length. */
 LATTICE_RENDER_API const char *lattice_render_text_layout_utf8(
     const lattice_render_text_layout *layout, uint32_t *length);
+
+/* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
+ * explicit line feeds. Long words remain intact and may exceed max_width.
+ * Each fragment owns a normal immutable text layout. No HarfBuzz or renderer
+ * types cross this interface. */
+LATTICE_RENDER_API lattice_render_text_paragraph_layout *
+lattice_render_text_paragraph_layout_create_v1(
+    const lattice_render_text_context *context,
+    const lattice_render_text_paragraph_options_v1 *options,
+    const lattice_render_text_run_v1 *runs, size_t run_count);
+LATTICE_RENDER_API void lattice_render_text_paragraph_layout_destroy(
+    lattice_render_text_paragraph_layout *paragraph);
+LATTICE_RENDER_API int lattice_render_text_paragraph_layout_metrics_v1(
+    const lattice_render_text_paragraph_layout *paragraph,
+    lattice_render_text_paragraph_metrics_v1 *metrics);
+LATTICE_RENDER_API int lattice_render_text_paragraph_layout_line_v1(
+    const lattice_render_text_paragraph_layout *paragraph, size_t index,
+    lattice_render_text_paragraph_line_v1 *line);
+LATTICE_RENDER_API int lattice_render_text_paragraph_layout_fragment_v1(
+    const lattice_render_text_paragraph_layout *paragraph, size_t index,
+    lattice_render_text_paragraph_fragment_v1 *fragment);
 
 #ifdef __cplusplus
 }
