@@ -1,7 +1,7 @@
 project(
   'lattice-render',
   'cpp',
-  version: '0.2.0',
+  version: '0.3.0',
   meson_version: '>= 1.3.0',
   default_options: [
     'warning_level=3',
@@ -14,10 +14,10 @@ harfbuzz_dep = dependency('harfbuzz', version: '>= 2.8.2')
 
 render_library = library(
   'lattice-render',
-    'src/render.cpp',
-    'src/text.cpp',
-    'src/text_layout.cpp',
-    'src/text_paragraph.cpp',
+  'src/render.cpp',
+  'src/text.cpp',
+  'src/text_layout.cpp',
+  'src/text_paragraph.cpp',
   dependencies: harfbuzz_dep,
   include_directories: include_directories('include'),
   cpp_args: ['-DLATTICE_RENDER_BUILD', '-fvisibility-inlines-hidden'],
