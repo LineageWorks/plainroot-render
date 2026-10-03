@@ -62,9 +62,11 @@ Command lists are not internally synchronized; callers must serialize mutation
 and reading. This is a scene-command foundation, not a complete display-list
 or UI toolkit. It defines generic image handles, shaped text layouts, and
 commands; the graphics backend defines resource ownership and frame submission
-while preserving these neutral command types. Keep window-system and GPU
-resource handles out of this library so other backends and headless consumers
-can use it.
+while preserving these neutral command types. `lattice-ui` builds reusable
+widgets on these commands, and the planned `lattice-toolkit` integrates UI with
+application, window, input, and rendering lifecycles. Keep window-system and
+GPU resource handles out of this library so other backends and headless
+consumers can use it.
 
 ## Reusable text layouts
 
