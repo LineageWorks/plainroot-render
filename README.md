@@ -104,3 +104,7 @@ resolution, fallback selection, line breaking, wrapping, alignment, and caret
 navigation. Byte clusters describe shaping associations and are not a complete
 caret or hit-testing interface. Immutable contexts/layouts can be used from
 multiple threads; destruction must not race access to the same reference.
+
+## License
+
+Copyright © 2026 Alexei Nasra. This project is licensed under the GNU Lesser General Public License, version 3 or any later version. See [LICENSE](LICENSE) and [COPYING](COPYING).
