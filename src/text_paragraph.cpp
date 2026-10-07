@@ -142,17 +142,25 @@ bool collect_tokens(const lattice_render_text_context* context,
 }
 
 void finish_line(lattice_render_text_paragraph_layout* paragraph,
-                 std::vector<Token>* current, float line_spacing) {
-  float ascent = 0.0F;
-  float descent = 0.0F;
-  float line_gap = 0.0F;
-  float x = 0.0F;
+                 std::vector<Token>* current, float line_spacing,
+                 const lattice_render_text_metrics_v1& empty_metrics,
+                 uint32_t direction, float max_width) {
+  float ascent = empty_metrics.ascent;
+  float descent = empty_metrics.descent;
+  float line_gap = empty_metrics.line_gap;
+  float width = 0.0F;
   for (const auto& token : *current) {
     if (token.layout == nullptr) continue;
     ascent = std::max(ascent, token.metrics.ascent);
     descent = std::max(descent, token.metrics.descent);
     line_gap = std::max(line_gap, token.metrics.line_gap);
+    width += token.metrics.advance_x;
   }
+  const float line_origin = direction == LATTICE_RENDER_TEXT_RTL &&
+                                    max_width > width
+                                ? max_width - width
+                                : 0.0F;
+  float consumed_width = 0.0F;
   const size_t line_index = paragraph->lines.size();
   const float line_height = ascent + descent + line_gap;
   const float line_top = paragraph->height;
@@ -163,15 +171,17 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
     fragment.source_offset = token.offset;
     fragment.source_length = token.length;
     fragment.line_index = line_index;
-    fragment.x = x;
+    fragment.x = direction == LATTICE_RENDER_TEXT_RTL
+        ? line_origin + width - consumed_width - token.metrics.advance_x
+        : consumed_width;
     fragment.baseline = line_top + ascent;
     fragment.layout = token.layout;
     token.layout = nullptr;
     paragraph->fragments.push_back(fragment);
-    x += token.metrics.advance_x;
+    consumed_width += token.metrics.advance_x;
   }
-  paragraph->lines.push_back({x, line_height, line_top + ascent});
-  paragraph->width = std::max(paragraph->width, x);
+  paragraph->lines.push_back({width, line_height, line_top + ascent});
+  paragraph->width = std::max(paragraph->width, width);
   paragraph->height += line_height;
   if (line_spacing > 0.0F) paragraph->height += line_spacing;
   current->clear();
@@ -200,6 +210,22 @@ lattice_render_text_paragraph_layout_create_v1(
     std::vector<Token> tokens;
     if (!collect_tokens(context, options, runs, run_count, &tokens))
       return nullptr;
+    lattice_render_text_layout_options_v1 empty_options{};
+    empty_options.struct_size = sizeof(empty_options);
+    empty_options.font_size = options->font_size;
+    empty_options.direction = options->direction;
+    empty_options.script_tag = options->script_tag;
+    empty_options.language = options->language;
+    std::unique_ptr<lattice_render_text_layout, decltype(
+        &lattice_render_text_layout_destroy)> empty_layout(
+            lattice_render_text_layout_create_v1(context, &empty_options),
+            lattice_render_text_layout_destroy);
+    if (empty_layout == nullptr) return nullptr;
+    lattice_render_text_metrics_v1 empty_metrics{};
+    empty_metrics.struct_size = sizeof(empty_metrics);
+    if (!lattice_render_text_layout_metrics_v1(empty_layout.get(),
+                                                &empty_metrics))
+      return nullptr;
     auto paragraph = std::make_unique<lattice_render_text_paragraph_layout>();
     std::vector<Token> current;
     std::vector<Token> pending_space;
@@ -220,7 +246,8 @@ lattice_render_text_paragraph_layout_create_v1(
     for (auto& token : tokens) {
       if (token.line_break) {
         discard_pending();
-        finish_line(paragraph.get(), &current, options->line_spacing);
+        finish_line(paragraph.get(), &current, options->line_spacing,
+                    empty_metrics, options->direction, options->max_width);
         current_width = 0.0F;
         has_content = false;
         continue;
@@ -263,7 +290,8 @@ lattice_render_text_paragraph_layout_create_v1(
       if (options->max_width > 0.0F && has_content &&
           current_width + pending_width + word_width > options->max_width) {
         discard_pending();
-        finish_line(paragraph.get(), &current, options->line_spacing);
+        finish_line(paragraph.get(), &current, options->line_spacing,
+                    empty_metrics, options->direction, options->max_width);
         current_width = 0.0F;
         has_content = false;
       } else {
@@ -274,8 +302,10 @@ lattice_render_text_paragraph_layout_create_v1(
       has_content = true;
     }
     discard_pending();
-    if (!current.empty() || paragraph->lines.empty())
-      finish_line(paragraph.get(), &current, options->line_spacing);
+    const bool ends_with_break = !tokens.empty() && tokens.back().line_break;
+    if (!current.empty() || paragraph->lines.empty() || ends_with_break)
+      finish_line(paragraph.get(), &current, options->line_spacing,
+                  empty_metrics, options->direction, options->max_width);
     if (!paragraph->lines.empty() && options->line_spacing > 0.0F)
       paragraph->height -= options->line_spacing;
     return paragraph.release();
