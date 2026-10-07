@@ -32,11 +32,14 @@ typedef enum lattice_render_command_type_v1 {
   LATTICE_RENDER_COMMAND_RECTANGLE = 2,
   LATTICE_RENDER_COMMAND_TEXT = 3,
   LATTICE_RENDER_COMMAND_SPECTRUM_BARS = 4,
+  LATTICE_RENDER_COMMAND_ELLIPSE = 7,
 } lattice_render_command_type_v1;
 
 typedef enum lattice_render_command_type_v2 {
   LATTICE_RENDER_COMMAND_IMAGE = 5,
   LATTICE_RENDER_COMMAND_TEXT_LAYOUT = 6,
+  LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE = 8,
+  LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE = 9,
 } lattice_render_command_type_v2;
 
 /* Input strings and spectrum arrays are copied by emit(). */
@@ -69,7 +72,11 @@ typedef struct lattice_render_command_v1 {
 /* Additive extension. `base` retains the v1 geometry, color, clip, and target
  * fields. IMAGE uses image_id and normalized UVs. TEXT_LAYOUT uses the
  * immutable backend-neutral layout at base.x/base.y, where y is the baseline.
- * Coordinates are top-left-origin logical units and +Y points down. */
+ * Coordinates are top-left-origin logical units and +Y points down.
+ * GRADIENT_RECTANGLE and GRADIENT_ELLIPSE use uv as two normalized gradient
+ * points, bar_channel as gradient kind (1 linear, 2 radial), bar_count as
+ * stop count (2..4), and spectrum as packed double tuples
+ * [offset, red, green, blue, alpha]. The emit function copies the stop data. */
 typedef struct lattice_render_command_v2 {
   uint32_t struct_size;
   lattice_render_command_v1 base;

@@ -57,6 +57,7 @@ bool valid_command(const lattice_render_command_v1 &command) {
   if (command.struct_size < sizeof(lattice_render_command_v1)) return false;
   if (command.type != LATTICE_RENDER_COMMAND_CLEAR_COLOR &&
       command.type != LATTICE_RENDER_COMMAND_RECTANGLE &&
+      command.type != LATTICE_RENDER_COMMAND_ELLIPSE &&
       command.type != LATTICE_RENDER_COMMAND_TEXT &&
       command.type != LATTICE_RENDER_COMMAND_SPECTRUM_BARS)
     return false;
@@ -66,7 +67,8 @@ bool valid_command(const lattice_render_command_v1 &command) {
                             value <= 1.0F;
                    }))
     return false;
-  if (command.type == LATTICE_RENDER_COMMAND_RECTANGLE &&
+  if ((command.type == LATTICE_RENDER_COMMAND_RECTANGLE ||
+       command.type == LATTICE_RENDER_COMMAND_ELLIPSE) &&
       (!finite_rect(command.x, command.y, command.width, command.height) ||
        !std::isfinite(command.corner_radius) || command.corner_radius < 0.0F))
     return false;
@@ -103,6 +105,51 @@ bool valid_command_v2(const lattice_render_command_v2& command) {
       command.base.type <= LATTICE_RENDER_COMMAND_SPECTRUM_BARS)
     return command.image_id == 0 && command.layout == nullptr &&
            valid_command(command.base);
+  if (command.base.type == LATTICE_RENDER_COMMAND_ELLIPSE)
+    return command.image_id == 0 && command.layout == nullptr &&
+           valid_command(command.base);
+  if (command.base.type == LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE ||
+      command.base.type == LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE) {
+    const auto& base = command.base;
+    if (command.image_id != 0 || command.layout != nullptr ||
+        !finite_rect(base.x, base.y, base.width, base.height) ||
+        !std::isfinite(base.corner_radius) || base.corner_radius < 0.0F ||
+        (base.has_clip != 0 &&
+         !finite_rect(base.clip_x, base.clip_y, base.clip_width,
+                      base.clip_height)) ||
+        (base.bar_channel != 1 && base.bar_channel != 2) ||
+        base.bar_count < 2 || base.bar_count > 4 || base.spectrum == nullptr ||
+        base.spectrum_count != base.bar_count * 5)
+      return false;
+    if (!std::all_of(std::begin(command.uv), std::end(command.uv),
+                     [](float value) { return std::isfinite(value); }))
+      return false;
+    if (base.bar_channel == 1 && command.uv[0] == command.uv[2] &&
+        command.uv[1] == command.uv[3])
+      return false;
+    if (base.bar_channel == 2 &&
+        std::hypot(command.uv[2] - command.uv[0],
+                   command.uv[3] - command.uv[1]) <= 0.0F)
+      return false;
+    double previous_offset = -1.0;
+    for (uint32_t stop = 0; stop < base.bar_count; ++stop) {
+      const double offset = base.spectrum[stop * 5];
+      if (!std::isfinite(offset) || offset < 0.0 || offset > 1.0 ||
+          offset < previous_offset)
+        return false;
+      previous_offset = offset;
+      for (uint32_t component = 1; component < 5; ++component) {
+        const double value = base.spectrum[stop * 5 + component];
+        if (!std::isfinite(value) || value < 0.0 || value > 1.0)
+          return false;
+      }
+    }
+    return std::all_of(std::begin(base.color), std::end(base.color),
+                       [](float value) {
+                         return std::isfinite(value) && value >= 0.0F &&
+                                value <= 1.0F;
+                       });
+  }
   if (command.base.type == LATTICE_RENDER_COMMAND_IMAGE) {
     if (command.image_id == 0 || command.layout != nullptr ||
         !finite_rect(command.base.x, command.base.y, command.base.width,
@@ -237,7 +284,9 @@ int lattice_render_command_list_v2_emit(lattice_render_command_list_v2 *list,
       owned.text = command->base.text;
       owned.value.base.text = owned.text.c_str();
     }
-    if (command->base.type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS) {
+    if (command->base.type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS ||
+        command->base.type == LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE ||
+        command->base.type == LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE) {
       owned.spectrum.assign(command->base.spectrum,
                             command->base.spectrum + command->base.spectrum_count);
       owned.value.base.spectrum = owned.spectrum.data();
