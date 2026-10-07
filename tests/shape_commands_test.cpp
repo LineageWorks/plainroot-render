@@ -1,5 +1,6 @@
 #include <lattice/render/render.h>
 
+#include <algorithm>
 #include <array>
 
 namespace {
@@ -20,9 +21,66 @@ bool emits_polygon(const double* points, uint32_t count) {
   return lattice_render_command_v2_validate(&command) != 0;
 }
 
+lattice_render_command_v1 basic_command(uint32_t type) {
+  lattice_render_command_v1 command{};
+  command.struct_size = sizeof(command);
+  command.type = type;
+  command.width = 40.0F;
+  command.height = 30.0F;
+  command.font_size = 14.0F;
+  for (float& component : command.color) component = 1.0F;
+  return command;
+}
+
+bool emits_gradient(uint32_t type, uint32_t kind, const float points[4]) {
+  const double stops[] = {0.0, 1.0, 0.0, 0.0, 1.0,
+                          1.0, 0.0, 0.0, 1.0, 1.0};
+  lattice_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base = basic_command(type);
+  command.base.bar_channel = kind;
+  command.base.bar_count = 2;
+  command.base.spectrum = stops;
+  command.base.spectrum_count = 10;
+  std::copy(points, points + 4, command.uv);
+  return lattice_render_command_v2_validate(&command) != 0;
+}
+
 }  // namespace
 
 int main() {
+  for (const auto type : {LATTICE_RENDER_COMMAND_CLEAR_COLOR,
+                          LATTICE_RENDER_COMMAND_RECTANGLE,
+                          LATTICE_RENDER_COMMAND_ELLIPSE,
+                          LATTICE_RENDER_COMMAND_TEXT}) {
+    auto command = basic_command(type);
+    command.text = "shape";
+    if (!lattice_render_command_validate_v1(&command)) return 8;
+  }
+  const double levels[] = {0.0, 0.5, 1.0};
+  auto bars = basic_command(LATTICE_RENDER_COMMAND_SPECTRUM_BARS);
+  bars.bar_count = 3;
+  bars.spectrum = levels;
+  bars.spectrum_count = 3;
+  if (!lattice_render_command_validate_v1(&bars)) return 9;
+  bars.spectrum_count = 2;
+  if (lattice_render_command_validate_v1(&bars)) return 10;
+  auto rectangle = basic_command(LATTICE_RENDER_COMMAND_RECTANGLE);
+  rectangle.width = 0.0F;
+  if (lattice_render_command_validate_v1(&rectangle)) return 11;
+
+  const float linear_points[] = {0.0F, 0.0F, 1.0F, 1.0F};
+  const float radial_points[] = {0.5F, 0.5F, 1.0F, 0.5F};
+  if (!emits_gradient(LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,
+                      linear_points) ||
+      !emits_gradient(LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE, 2,
+                      radial_points))
+    return 12;
+  const float degenerate_gradient[] = {0.5F, 0.5F, 0.5F, 0.5F};
+  if (emits_gradient(LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,
+                     degenerate_gradient))
+    return 13;
+
   const std::array<double, 8> square = {10, 10, 90, 10, 90, 90, 10, 90};
   if (!emits_polygon(square.data(), 4)) return 1;
   const std::array<double, 8> reverse_square = {10, 90, 90, 90,

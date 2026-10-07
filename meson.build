@@ -42,10 +42,10 @@ pkg.generate(
   subdirs: '.',
 )
 
-polygon_tests = executable(
-  'lattice-render-polygon-tests',
-  'tests/polygon_test.cpp',
+shape_command_tests = executable(
+  'lattice-render-shape-command-tests',
+  'tests/shape_commands_test.cpp',
   dependencies: declare_dependency(link_with: render_library,
                                    include_directories: include_directories('include')),
 )
-test('convex polygon command validation', polygon_tests)
+test('render shape command validation', shape_command_tests)
