@@ -46,6 +46,60 @@ bool finite_rect(float x, float y, float width, float height) {
          std::isfinite(height) && width > 0.0F && height > 0.0F;
 }
 
+bool valid_convex_polygon(const lattice_render_command_v1& base) {
+  if (!finite_rect(base.x, base.y, base.width, base.height) ||
+      !std::isfinite(base.x + base.width) ||
+      !std::isfinite(base.y + base.height) ||
+      base.bar_count < 3 || base.bar_count > 64 || base.spectrum == nullptr ||
+      base.spectrum_count != base.bar_count * 2 ||
+      (base.has_clip != 0 &&
+       !finite_rect(base.clip_x, base.clip_y, base.clip_width,
+                    base.clip_height)))
+    return false;
+  if (!std::all_of(std::begin(base.color), std::end(base.color),
+                   [](float value) {
+                     return std::isfinite(value) && value >= 0.0F &&
+                            value <= 1.0F;
+                   }))
+    return false;
+
+  double signed_area = 0.0;
+  for (uint32_t index = 0; index < base.bar_count; ++index) {
+    const uint32_t next = (index + 1) % base.bar_count;
+    const double x0 = base.spectrum[index * 2];
+    const double y0 = base.spectrum[index * 2 + 1];
+    const double x1 = base.spectrum[next * 2];
+    const double y1 = base.spectrum[next * 2 + 1];
+    if (!std::isfinite(x0) || !std::isfinite(y0) ||
+        x0 < base.x || x0 > base.x + base.width ||
+        y0 < base.y || y0 > base.y + base.height ||
+        (x0 == x1 && y0 == y1))
+      return false;
+    for (uint32_t previous = 0; previous < index; ++previous)
+      if (x0 == base.spectrum[previous * 2] &&
+          y0 == base.spectrum[previous * 2 + 1])
+        return false;
+    signed_area += x0 * y1 - y0 * x1;
+  }
+  if (!std::isfinite(signed_area) || signed_area == 0.0) return false;
+  for (uint32_t edge = 0; edge < base.bar_count; ++edge) {
+    const uint32_t next = (edge + 1) % base.bar_count;
+    const double x0 = base.spectrum[edge * 2];
+    const double y0 = base.spectrum[edge * 2 + 1];
+    const double dx = base.spectrum[next * 2] - x0;
+    const double dy = base.spectrum[next * 2 + 1] - y0;
+    for (uint32_t point = 0; point < base.bar_count; ++point) {
+      const double px = base.spectrum[point * 2] - x0;
+      const double py = base.spectrum[point * 2 + 1] - y0;
+      const double cross = dx * py - dy * px;
+      if ((signed_area > 0.0 && cross < 0.0) ||
+          (signed_area < 0.0 && cross > 0.0))
+        return false;
+    }
+  }
+  return true;
+}
+
 bool valid_text(const char *text) {
   if (text == nullptr || text[0] == '\0') return false;
   size_t length = 0;
@@ -150,6 +204,9 @@ bool valid_command_v2(const lattice_render_command_v2& command) {
                                 value <= 1.0F;
                        });
   }
+  if (command.base.type == LATTICE_RENDER_COMMAND_CONVEX_POLYGON)
+    return command.image_id == 0 && command.layout == nullptr &&
+           valid_convex_polygon(command.base);
   if (command.base.type == LATTICE_RENDER_COMMAND_IMAGE) {
     if (command.image_id == 0 || command.layout != nullptr ||
         !finite_rect(command.base.x, command.base.y, command.base.width,
@@ -286,7 +343,8 @@ int lattice_render_command_list_v2_emit(lattice_render_command_list_v2 *list,
     }
     if (command->base.type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS ||
         command->base.type == LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE ||
-        command->base.type == LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE) {
+        command->base.type == LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE ||
+        command->base.type == LATTICE_RENDER_COMMAND_CONVEX_POLYGON) {
       owned.spectrum.assign(command->base.spectrum,
                             command->base.spectrum + command->base.spectrum_count);
       owned.value.base.spectrum = owned.spectrum.data();

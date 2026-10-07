@@ -52,6 +52,14 @@ string or spectrum payloads. A v2 layout command places the run at `base.x,
 base.y`, with `y` as the baseline. The owning graphics API defines the
 coordinate units and scale applied to a submitted frame.
 
+The v2 list also supports solid convex polygon fills. Set the command type to
+`LATTICE_RENDER_COMMAND_CONVEX_POLYGON`, provide the polygon bounds in
+`base.x/y/width/height`, the vertex count in `base.bar_count`, and absolute
+logical vertex coordinates as `[x, y]` pairs in `base.spectrum`. Use 3 to 64
+vertices in clockwise or counterclockwise order. The command validator checks
+that the points lie within the bounds and form a non-degenerate convex polygon;
+the command list copies the vertex data.
+
 The v1 command list remains frozen and does not accept image or layout command
 types. Consumers should pair v2 commands with a renderer that advertises and
 implements those command types; image IDs are scoped to the creating renderer.

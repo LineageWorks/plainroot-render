@@ -40,6 +40,7 @@ typedef enum lattice_render_command_type_v2 {
   LATTICE_RENDER_COMMAND_TEXT_LAYOUT = 6,
   LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE = 8,
   LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE = 9,
+  LATTICE_RENDER_COMMAND_CONVEX_POLYGON = 10,
 } lattice_render_command_type_v2;
 
 /* Input strings and spectrum arrays are copied by emit(). */
@@ -76,7 +77,11 @@ typedef struct lattice_render_command_v1 {
  * GRADIENT_RECTANGLE and GRADIENT_ELLIPSE use uv as two normalized gradient
  * points, bar_channel as gradient kind (1 linear, 2 radial), bar_count as
  * stop count (2..4), and spectrum as packed double tuples
- * [offset, red, green, blue, alpha]. The emit function copies the stop data. */
+ * [offset, red, green, blue, alpha]. CONVEX_POLYGON uses base.x/y/width/height
+ * as bounds and spectrum as absolute logical point pairs [x, y], with
+ * bar_count points (3..64). Points must describe a non-degenerate convex
+ * polygon in clockwise or counterclockwise order. The emit function copies
+ * spectrum data for all extended commands that use it. */
 typedef struct lattice_render_command_v2 {
   uint32_t struct_size;
   lattice_render_command_v1 base;

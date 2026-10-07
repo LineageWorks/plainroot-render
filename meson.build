@@ -41,3 +41,11 @@ pkg.generate(
   version: meson.project_version(),
   subdirs: '.',
 )
+
+polygon_tests = executable(
+  'lattice-render-polygon-tests',
+  'tests/polygon_test.cpp',
+  dependencies: declare_dependency(link_with: render_library,
+                                   include_directories: include_directories('include')),
+)
+test('convex polygon command validation', polygon_tests)
