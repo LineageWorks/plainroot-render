@@ -229,9 +229,7 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
     fragment.source_length = token.length;
     fragment.line_index = line_index;
     const float fragment_left = line_origin + consumed_width;
-    fragment.x = direction == LATTICE_RENDER_TEXT_RTL
-                     ? fragment_left + token.metrics.advance_x
-                     : fragment_left;
+    fragment.x = fragment_left;
     fragment.baseline = line_top + ascent;
     fragment.layout = token.layout;
     token.layout = nullptr;

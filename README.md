@@ -48,9 +48,10 @@ The additive `lattice_render_command_v2` list supports image draws using a
 renderer-owned `lattice_render_image_id` and normalized source UVs, plus text
 draws using immutable `lattice_render_text_layout` objects from
 `<lattice/render/text.h>`. Extended lists retain text layouts and copy any
-string or spectrum payloads. A v2 layout command places the run at `base.x,
-base.y`, with `y` as the baseline. The owning graphics API defines the
-coordinate units and scale applied to a submitted frame.
+string or spectrum payloads. A v2 layout command places the run's visual left
+edge at `base.x` and its baseline at `base.y` for both LTR and RTL text. The
+owning graphics API defines the coordinate units and scale applied to a
+submitted frame.
 
 The v2 list also supports solid convex polygon fills. Set the command type to
 `LATTICE_RENDER_COMMAND_CONVEX_POLYGON`, provide the polygon bounds in

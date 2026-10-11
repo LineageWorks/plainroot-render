@@ -69,7 +69,8 @@ typedef struct lattice_render_text_layout_options_v1 {
 } lattice_render_text_layout_options_v1;
 
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
- * +x right, +y down. Advances and offsets have already been applied to x/y.
+ * +x right, +y down. Glyph x positions use the run's visual left edge as the
+ * origin for both directions; glyph advances retain the shaper's direction.
  * Glyphs are in drawing order, not UTF-8 order. cluster is a UTF-8 byte offset
  * into the owned run; several glyphs may share a grapheme cluster. Clusters
  * are not caret positions. glyph_id 0 is the font's missing-glyph outline. */

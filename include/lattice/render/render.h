@@ -72,7 +72,8 @@ typedef struct lattice_render_command_v1 {
 
 /* Additive extension. `base` retains the v1 geometry, color, clip, and target
  * fields. IMAGE uses image_id and normalized UVs. TEXT_LAYOUT uses the
- * immutable backend-neutral layout at base.x/base.y, where y is the baseline.
+ * immutable backend-neutral layout with its visual left edge at base.x and
+ * its baseline at base.y.
  * Coordinates are top-left-origin logical units and +Y points down.
  * GRADIENT_RECTANGLE and GRADIENT_ELLIPSE use uv as two normalized gradient
  * points, bar_channel as gradient kind (1 linear, 2 radial), bar_count as

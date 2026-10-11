@@ -182,9 +182,9 @@ static lattice_render_text_layout* create_shaped_layout(
       pen_x += positions[i].x_advance * scale;
       pen_y -= positions[i].y_advance * scale;
     }
-    // Keep layout metrics in physical-width coordinates for both directions.
-    // Glyph positions and advances retain HarfBuzz's RTL direction; consumers
-    // use this non-negative width for sizing and anchoring the text run.
+    // Keep layout metrics in physical-width coordinates. The public layout
+    // path normalizes glyph origins to the visual left edge while preserving
+    // HarfBuzz advances, including their direction.
     metrics.advance_x = static_cast<float>(std::abs(pen_x));
     metrics.advance_y = static_cast<float>(pen_y);
     metrics.ink_x = static_cast<float>(ink_left);
@@ -295,8 +295,8 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
       return left.visual_first < right.visual_first;
     });
 
-    if (runs.size() == 1 &&
-        runs.front().rtl == (options->direction == LATTICE_RENDER_TEXT_RTL))
+    if (runs.size() == 1 && !runs.front().rtl &&
+        options->direction == LATTICE_RENDER_TEXT_LTR)
       return create_shaped_layout(context, options);
 
     auto layout = std::make_unique<lattice_render_text_layout>();
@@ -331,7 +331,11 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
       if (shaped == nullptr) return nullptr;
 
       const float run_width = shaped->metrics.advance_x;
-      const float run_shift = visual_x + (run.rtl ? run_width : 0.0F);
+      const bool negative_rtl_advances = run.rtl && std::any_of(
+          shaped->glyphs.begin(), shaped->glyphs.end(),
+          [](const auto& glyph) { return glyph.advance_x < 0.0F; });
+      const float run_shift =
+          visual_x + (negative_rtl_advances ? run_width : 0.0F);
       for (auto glyph : shaped->glyphs) {
         glyph.cluster += static_cast<uint32_t>(byte_start);
         glyph.x += run_shift;
@@ -339,8 +343,7 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
       }
       if (shaped->metrics.ink_width > 0.0F &&
           shaped->metrics.ink_height > 0.0F) {
-        const float left = visual_x + (run.rtl ? run_width : 0.0F) +
-                           shaped->metrics.ink_x;
+        const float left = run_shift + shaped->metrics.ink_x;
         const float right = left + shaped->metrics.ink_width;
         const float top = shaped->metrics.ink_y;
         const float bottom = top + shaped->metrics.ink_height;
@@ -363,15 +366,11 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
       visual_x += run_width;
     }
 
-    const float base_shift = options->direction == LATTICE_RENDER_TEXT_RTL
-                                 ? -visual_x
-                                 : 0.0F;
-    for (auto& glyph : layout->glyphs) glyph.x += base_shift;
     layout->metrics.advance_x = visual_x;
     layout->metrics.ascent = ascent;
     layout->metrics.descent = descent;
     layout->metrics.line_gap = line_gap;
-    layout->metrics.ink_x = have_ink ? ink_left + base_shift : 0.0F;
+    layout->metrics.ink_x = have_ink ? ink_left : 0.0F;
     layout->metrics.ink_y = have_ink ? ink_top : 0.0F;
     layout->metrics.ink_width = have_ink ? ink_right - ink_left : 0.0F;
     layout->metrics.ink_height = have_ink ? ink_bottom - ink_top : 0.0F;
