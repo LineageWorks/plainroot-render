@@ -50,9 +50,10 @@ typedef struct lattice_render_text_context_options_v2 {
   size_t variation_count;
 } lattice_render_text_context_options_v2;
 
-/* One horizontal, single-font, single-script UTF-8 run. The caller resolves
- * bidi paragraphs, fallback, line breaking, tabs, and wrapping. Invalid UTF-8,
- * control characters, and line separators are rejected. Empty runs are valid.
+/* One horizontal, single-font UTF-8 run. Direction changes within the run are
+ * resolved with the Unicode Bidirectional Algorithm; the caller resolves
+ * font fallback, line breaking, tabs, and wrapping. Invalid UTF-8, control
+ * characters, and line separators are rejected. Empty runs are valid.
  * script_tag is an ISO 15924 tag packed most-significant byte first (e.g.
  * 'Latn' = 0x4c61746e), or zero to infer; language is a BCP 47 tag or NULL.
  * All distances use logical units; there is no output scale or pixel hinting.
@@ -215,7 +216,8 @@ LATTICE_RENDER_API const char *lattice_render_text_layout_utf8(
     const lattice_render_text_layout *layout, uint32_t *length);
 
 /* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
- * explicit line feeds. Long words remain intact and may exceed max_width.
+ * explicit line feeds, then resolve visual fragment order with the Unicode
+ * Bidirectional Algorithm. Long words remain intact and may exceed max_width.
  * Each fragment owns a normal immutable text layout. No HarfBuzz or renderer
  * types cross this interface. */
 LATTICE_RENDER_API lattice_render_text_paragraph_layout *

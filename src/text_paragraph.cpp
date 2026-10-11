@@ -2,9 +2,13 @@
 
 #include "text_internal.hpp"
 
+#include <fribidi.h>
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -144,7 +148,8 @@ bool collect_tokens(const lattice_render_text_context* context,
 void finish_line(lattice_render_text_paragraph_layout* paragraph,
                  std::vector<Token>* current, float line_spacing,
                  const lattice_render_text_metrics_v1& empty_metrics,
-                 uint32_t direction, float max_width) {
+                 const lattice_render_text_run_v1* runs, uint32_t direction,
+                 float max_width) {
   float ascent = empty_metrics.ascent;
   float descent = empty_metrics.descent;
   float line_gap = empty_metrics.line_gap;
@@ -160,20 +165,73 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
                                     max_width > width
                                 ? max_width - width
                                 : 0.0F;
+  std::vector<size_t> visual_order(current->size());
+  std::iota(visual_order.begin(), visual_order.end(), 0);
+  std::string logical_text;
+  std::vector<size_t> codepoint_tokens;
+  for (size_t token_index = 0; token_index < current->size(); ++token_index) {
+    const auto& token = (*current)[token_index];
+    const auto& source = runs[token.run_index];
+    const size_t start = logical_text.size();
+    logical_text.append(source.utf8 + token.offset, token.length);
+    size_t offset = start;
+    const size_t end = logical_text.size();
+    while (offset < end) {
+      decode_utf8(logical_text.data(), end, &offset);
+      codepoint_tokens.push_back(token_index);
+    }
+  }
+  if (!codepoint_tokens.empty() &&
+      codepoint_tokens.size() <=
+          static_cast<size_t>(std::numeric_limits<FriBidiStrIndex>::max())) {
+    std::vector<FriBidiChar> logical;
+    logical.reserve(codepoint_tokens.size());
+    size_t offset = 0;
+    while (offset < logical_text.size())
+      logical.push_back(static_cast<FriBidiChar>(decode_utf8(
+          logical_text.data(), logical_text.size(), &offset)));
+    std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
+    std::vector<FriBidiLevel> levels(logical.size());
+    FriBidiParType base_direction = direction == LATTICE_RENDER_TEXT_RTL
+                                        ? FRIBIDI_PAR_RTL
+                                        : FRIBIDI_PAR_LTR;
+    if (fribidi_log2vis(logical.data(),
+                        static_cast<FriBidiStrIndex>(logical.size()),
+                        &base_direction, nullptr, logical_to_visual.data(),
+                        nullptr, levels.data()) != 0) {
+      std::vector<FriBidiStrIndex> token_visual_start(
+          current->size(), std::numeric_limits<FriBidiStrIndex>::max());
+      for (size_t index = 0; index < codepoint_tokens.size(); ++index) {
+        auto& visual_start = token_visual_start[codepoint_tokens[index]];
+        visual_start = std::min(visual_start, logical_to_visual[index]);
+      }
+      std::stable_sort(visual_order.begin(), visual_order.end(),
+                       [&](size_t left, size_t right) {
+                         return token_visual_start[left] <
+                                token_visual_start[right];
+                       });
+    } else if (direction == LATTICE_RENDER_TEXT_RTL) {
+      std::reverse(visual_order.begin(), visual_order.end());
+    }
+  } else if (direction == LATTICE_RENDER_TEXT_RTL) {
+    std::reverse(visual_order.begin(), visual_order.end());
+  }
   float consumed_width = 0.0F;
   const size_t line_index = paragraph->lines.size();
   const float line_height = ascent + descent + line_gap;
   const float line_top = paragraph->height;
-  for (auto& token : *current) {
+  for (size_t token_index : visual_order) {
+    auto& token = (*current)[token_index];
     if (token.layout == nullptr) continue;
     lattice_render_text_paragraph_layout::Fragment fragment;
     fragment.run_index = token.run_index;
     fragment.source_offset = token.offset;
     fragment.source_length = token.length;
     fragment.line_index = line_index;
+    const float fragment_left = line_origin + consumed_width;
     fragment.x = direction == LATTICE_RENDER_TEXT_RTL
-        ? line_origin + width - consumed_width - token.metrics.advance_x
-        : consumed_width;
+                     ? fragment_left + token.metrics.advance_x
+                     : fragment_left;
     fragment.baseline = line_top + ascent;
     fragment.layout = token.layout;
     token.layout = nullptr;
@@ -247,7 +305,8 @@ lattice_render_text_paragraph_layout_create_v1(
       if (token.line_break) {
         discard_pending();
         finish_line(paragraph.get(), &current, options->line_spacing,
-                    empty_metrics, options->direction, options->max_width);
+                    empty_metrics, runs, options->direction,
+                    options->max_width);
         current_width = 0.0F;
         has_content = false;
         continue;
@@ -291,7 +350,8 @@ lattice_render_text_paragraph_layout_create_v1(
           current_width + pending_width + word_width > options->max_width) {
         discard_pending();
         finish_line(paragraph.get(), &current, options->line_spacing,
-                    empty_metrics, options->direction, options->max_width);
+                    empty_metrics, runs, options->direction,
+                    options->max_width);
         current_width = 0.0F;
         has_content = false;
       } else {
@@ -305,7 +365,8 @@ lattice_render_text_paragraph_layout_create_v1(
     const bool ends_with_break = !tokens.empty() && tokens.back().line_break;
     if (!current.empty() || paragraph->lines.empty() || ends_with_break)
       finish_line(paragraph.get(), &current, options->line_spacing,
-                  empty_metrics, options->direction, options->max_width);
+                  empty_metrics, runs, options->direction,
+                  options->max_width);
     if (!paragraph->lines.empty() && options->line_spacing > 0.0F)
       paragraph->height -= options->line_spacing;
     return paragraph.release();

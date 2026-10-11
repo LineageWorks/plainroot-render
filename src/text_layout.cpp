@@ -2,12 +2,14 @@
 
 #include "text_internal.hpp"
 
+#include <fribidi.h>
 #include <hb-ot.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -57,7 +59,7 @@ bool valid_run(const char* text, uint32_t length) {
 
 extern "C" {
 
-lattice_render_text_layout* lattice_render_text_layout_create_v1(
+static lattice_render_text_layout* create_shaped_layout(
     const lattice_render_text_context* context,
     const lattice_render_text_layout_options_v1* options) {
   if (context == nullptr || options == nullptr ||
@@ -189,6 +191,190 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
     metrics.ink_y = static_cast<float>(ink_top);
     metrics.ink_width = static_cast<float>(ink_right - ink_left);
     metrics.ink_height = static_cast<float>(ink_bottom - ink_top);
+    return layout.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+lattice_render_text_layout* lattice_render_text_layout_create_v1(
+    const lattice_render_text_context* context,
+    const lattice_render_text_layout_options_v1* options) {
+  if (context == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      options->utf8_length >
+          static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+      !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
+      options->font_size > 4096.0F ||
+      (options->direction != LATTICE_RENDER_TEXT_LTR &&
+       options->direction != LATTICE_RENDER_TEXT_RTL) ||
+      !valid_run(options->utf8, options->utf8_length))
+    return nullptr;
+
+  if (options->utf8_length == 0)
+    return create_shaped_layout(context, options);
+
+  try {
+    struct Codepoint {
+      FriBidiChar value;
+      size_t byte_offset;
+      size_t byte_length;
+    };
+    struct VisualRun {
+      size_t first;
+      size_t end;
+      FriBidiStrIndex visual_first;
+      bool rtl;
+      uint32_t script_tag;
+    };
+
+    std::vector<Codepoint> codepoints;
+    std::vector<FriBidiChar> logical;
+    for (size_t offset = 0; offset < options->utf8_length;) {
+      const size_t start = offset;
+      const auto first = static_cast<unsigned char>(options->utf8[offset++]);
+      uint32_t value = first;
+      size_t extra = 0;
+      if (first >= 0xf0) {
+        value &= 0x07;
+        extra = 3;
+      } else if (first >= 0xe0) {
+        value &= 0x0f;
+        extra = 2;
+      } else if (first >= 0xc0) {
+        value &= 0x1f;
+        extra = 1;
+      }
+      for (size_t index = 0; index < extra; ++index)
+        value = (value << 6) |
+                (static_cast<unsigned char>(options->utf8[offset++]) & 0x3f);
+      codepoints.push_back({static_cast<FriBidiChar>(value), start,
+                            offset - start});
+      logical.push_back(static_cast<FriBidiChar>(value));
+    }
+
+    const auto count = static_cast<FriBidiStrIndex>(logical.size());
+    std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
+    std::vector<FriBidiLevel> levels(logical.size());
+    FriBidiParType base_direction =
+        options->direction == LATTICE_RENDER_TEXT_RTL ? FRIBIDI_PAR_RTL
+                                                       : FRIBIDI_PAR_LTR;
+    if (fribidi_log2vis(logical.data(), count, &base_direction, nullptr,
+                        logical_to_visual.data(), nullptr,
+                        levels.data()) == 0)
+      return nullptr;
+
+    std::vector<VisualRun> runs;
+    for (size_t first = 0; first < codepoints.size();) {
+      const bool rtl = FRIBIDI_LEVEL_IS_RTL(levels[first]);
+      size_t end = first + 1;
+      while (end < codepoints.size() &&
+             FRIBIDI_LEVEL_IS_RTL(levels[end]) == rtl)
+        ++end;
+      FriBidiStrIndex visual_first = logical_to_visual[first];
+      for (size_t index = first + 1; index < end; ++index)
+        visual_first = std::min(visual_first, logical_to_visual[index]);
+
+      uint32_t script_tag = options->script_tag;
+      if (script_tag != 0) {
+        const auto requested = hb_script_from_iso15924_tag(script_tag);
+        for (size_t index = first; index < end; ++index) {
+          const auto script = hb_unicode_script(
+              hb_unicode_funcs_get_default(), codepoints[index].value);
+          if (script != HB_SCRIPT_COMMON && script != HB_SCRIPT_INHERITED &&
+              script != HB_SCRIPT_UNKNOWN && script != requested) {
+            script_tag = 0;
+            break;
+          }
+        }
+      }
+      runs.push_back({first, end, visual_first, rtl, script_tag});
+      first = end;
+    }
+    std::sort(runs.begin(), runs.end(), [](const auto& left, const auto& right) {
+      return left.visual_first < right.visual_first;
+    });
+
+    if (runs.size() == 1 &&
+        runs.front().rtl == (options->direction == LATTICE_RENDER_TEXT_RTL))
+      return create_shaped_layout(context, options);
+
+    auto layout = std::make_unique<lattice_render_text_layout>();
+    layout->font = context->font;
+    layout->text.assign(options->utf8, options->utf8_length);
+    layout->metrics.struct_size = sizeof(layout->metrics);
+    layout->metrics.font_size = options->font_size;
+
+    float visual_x = 0.0F;
+    float ascent = 0.0F;
+    float descent = 0.0F;
+    float line_gap = 0.0F;
+    float ink_left = 0.0F;
+    float ink_top = 0.0F;
+    float ink_right = 0.0F;
+    float ink_bottom = 0.0F;
+    bool have_ink = false;
+    for (const auto& run : runs) {
+      const size_t byte_start = codepoints[run.first].byte_offset;
+      const size_t byte_end = codepoints[run.end - 1].byte_offset +
+                              codepoints[run.end - 1].byte_length;
+      lattice_render_text_layout_options_v1 run_options = *options;
+      run_options.utf8 = options->utf8 + byte_start;
+      run_options.utf8_length = static_cast<uint32_t>(byte_end - byte_start);
+      run_options.direction = run.rtl ? LATTICE_RENDER_TEXT_RTL
+                                      : LATTICE_RENDER_TEXT_LTR;
+      run_options.script_tag = run.script_tag;
+      std::unique_ptr<lattice_render_text_layout, decltype(
+          &lattice_render_text_layout_destroy)> shaped(
+              create_shaped_layout(context, &run_options),
+              lattice_render_text_layout_destroy);
+      if (shaped == nullptr) return nullptr;
+
+      const float run_width = shaped->metrics.advance_x;
+      const float run_shift = visual_x + (run.rtl ? run_width : 0.0F);
+      for (auto glyph : shaped->glyphs) {
+        glyph.cluster += static_cast<uint32_t>(byte_start);
+        glyph.x += run_shift;
+        layout->glyphs.push_back(glyph);
+      }
+      if (shaped->metrics.ink_width > 0.0F &&
+          shaped->metrics.ink_height > 0.0F) {
+        const float left = visual_x + (run.rtl ? run_width : 0.0F) +
+                           shaped->metrics.ink_x;
+        const float right = left + shaped->metrics.ink_width;
+        const float top = shaped->metrics.ink_y;
+        const float bottom = top + shaped->metrics.ink_height;
+        if (!have_ink) {
+          ink_left = left;
+          ink_right = right;
+          ink_top = top;
+          ink_bottom = bottom;
+          have_ink = true;
+        } else {
+          ink_left = std::min(ink_left, left);
+          ink_right = std::max(ink_right, right);
+          ink_top = std::min(ink_top, top);
+          ink_bottom = std::max(ink_bottom, bottom);
+        }
+      }
+      ascent = std::max(ascent, shaped->metrics.ascent);
+      descent = std::max(descent, shaped->metrics.descent);
+      line_gap = std::max(line_gap, shaped->metrics.line_gap);
+      visual_x += run_width;
+    }
+
+    const float base_shift = options->direction == LATTICE_RENDER_TEXT_RTL
+                                 ? -visual_x
+                                 : 0.0F;
+    for (auto& glyph : layout->glyphs) glyph.x += base_shift;
+    layout->metrics.advance_x = visual_x;
+    layout->metrics.ascent = ascent;
+    layout->metrics.descent = descent;
+    layout->metrics.line_gap = line_gap;
+    layout->metrics.ink_x = have_ink ? ink_left + base_shift : 0.0F;
+    layout->metrics.ink_y = have_ink ? ink_top : 0.0F;
+    layout->metrics.ink_width = have_ink ? ink_right - ink_left : 0.0F;
+    layout->metrics.ink_height = have_ink ? ink_bottom - ink_top : 0.0F;
     return layout.release();
   } catch (...) {
     return nullptr;

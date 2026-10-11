@@ -13,6 +13,7 @@ project(
 )
 
 harfbuzz_dep = dependency('harfbuzz', version: '>= 2.8.2')
+fribidi_dep = dependency('fribidi', version: '>= 1.0.0')
 
 render_library = library(
   'lattice-render',
@@ -20,7 +21,7 @@ render_library = library(
   'src/text.cpp',
   'src/text_layout.cpp',
   'src/text_paragraph.cpp',
-  dependencies: harfbuzz_dep,
+  dependencies: [harfbuzz_dep, fribidi_dep],
   include_directories: include_directories('include'),
   cpp_args: ['-DLATTICE_RENDER_BUILD', '-fvisibility-inlines-hidden'],
   version: meson.project_version(),
