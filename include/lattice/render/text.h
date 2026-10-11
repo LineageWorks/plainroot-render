@@ -85,6 +85,7 @@ typedef struct lattice_render_text_glyph_v1 {
 typedef struct lattice_render_text_metrics_v1 {
   uint32_t struct_size;
   float font_size;
+  /* Physical run width; non-negative for both text directions. */
   float advance_x;
   float advance_y;
   float ascent;

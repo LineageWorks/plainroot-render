@@ -180,7 +180,10 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
       pen_x += positions[i].x_advance * scale;
       pen_y -= positions[i].y_advance * scale;
     }
-    metrics.advance_x = static_cast<float>(pen_x);
+    // Keep layout metrics in physical-width coordinates for both directions.
+    // Glyph positions and advances retain HarfBuzz's RTL direction; consumers
+    // use this non-negative width for sizing and anchoring the text run.
+    metrics.advance_x = static_cast<float>(std::abs(pen_x));
     metrics.advance_y = static_cast<float>(pen_y);
     metrics.ink_x = static_cast<float>(ink_left);
     metrics.ink_y = static_cast<float>(ink_top);
