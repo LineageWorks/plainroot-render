@@ -50,3 +50,13 @@ shape_command_tests = executable(
                                    include_directories: include_directories('include')),
 )
 test('render shape command validation', shape_command_tests)
+
+text_bidi_tests = executable(
+  'lattice-render-text-bidi-tests',
+  'tests/text_bidi_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render Arabic shaping and mixed RTL text placement', text_bidi_tests)
