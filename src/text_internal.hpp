@@ -1,6 +1,6 @@
 #pragma once
 
-#include <lattice/render/text.h>
+#include <plainroot/render/text.h>
 
 #include <hb.h>
 
@@ -9,31 +9,31 @@
 #include <string>
 #include <vector>
 
-struct lattice_render_text_font_data {
+struct plainroot_render_text_font_data {
   std::vector<char> bytes;
-  std::vector<lattice_render_text_variation_v1> variations;
+  std::vector<plainroot_render_text_variation_v1> variations;
   hb_face_t* face = nullptr;
   uint32_t face_index = 0;
   uint64_t id = 0;
 
-  ~lattice_render_text_font_data() {
+  ~plainroot_render_text_font_data() {
     if (face != nullptr) hb_face_destroy(face);
   }
 };
 
-struct lattice_render_text_context {
-  std::shared_ptr<const lattice_render_text_font_data> font;
+struct plainroot_render_text_context {
+  std::shared_ptr<const plainroot_render_text_font_data> font;
 };
 
-struct lattice_render_text_layout {
+struct plainroot_render_text_layout {
   mutable std::atomic<size_t> references{1};
-  std::shared_ptr<const lattice_render_text_font_data> font;
+  std::shared_ptr<const plainroot_render_text_font_data> font;
   std::string text;
-  std::vector<lattice_render_text_glyph_v1> glyphs;
-  lattice_render_text_metrics_v1 metrics{};
+  std::vector<plainroot_render_text_glyph_v1> glyphs;
+  plainroot_render_text_metrics_v1 metrics{};
 };
 
-struct lattice_render_text_paragraph_layout {
+struct plainroot_render_text_paragraph_layout {
   struct Fragment {
     size_t run_index = 0;
     size_t source_offset = 0;
@@ -41,7 +41,7 @@ struct lattice_render_text_paragraph_layout {
     size_t line_index = 0;
     float x = 0.0F;
     float baseline = 0.0F;
-    lattice_render_text_layout* layout = nullptr;
+    plainroot_render_text_layout* layout = nullptr;
   };
   struct Line {
     float width = 0.0F;
@@ -54,8 +54,8 @@ struct lattice_render_text_paragraph_layout {
   float width = 0.0F;
   float height = 0.0F;
 
-  ~lattice_render_text_paragraph_layout() {
+  ~plainroot_render_text_paragraph_layout() {
     for (auto& fragment : fragments)
-      lattice_render_text_layout_destroy(fragment.layout);
+      plainroot_render_text_layout_destroy(fragment.layout);
   }
 };

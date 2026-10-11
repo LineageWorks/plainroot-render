@@ -1,20 +1,20 @@
-# lattice-render
+# plainroot-render
 
-`lattice-render` is the platform independent render command library for the
-LatticeDesktop project family. It provides an installed, versioned C API for
+`plainroot-render` is the platform independent render command library for the
+PlainrootDE project family. It provides an installed, versioned C API for
 building validated command lists that graphics backends can consume. It has no
 Vulkan, Wayland, window-system, or audio dependency.
 
 The first API version supports clear-color, rectangle, text, and spectrum-bar
 commands. Command lists own copies of emitted text and spectrum data. Data
-returned by `lattice_render_command_list_get()` stays valid until the list is
+returned by `plainroot_render_command_list_get()` stays valid until the list is
 changed or destroyed.
 
 Commands also carry a generic numeric `target_id` and an uninterpreted
 `user_tag`. The library stores these values without assigning window-system or
 graphics-backend meaning to them; it does not own or dereference `user_tag`.
 The C++ header provides a small RAII
-`lattice::render::CommandList` wrapper over the same C ABI.
+`plainroot::render::CommandList` wrapper over the same C ABI.
 
 ## Build and install
 
@@ -24,37 +24,37 @@ meson compile -C builddir
 meson install -C builddir
 ```
 
-Installation provides `liblattice-render.so`,
-`include/lattice/render/render.h`, and the `lattice-render` pkg-config module.
+Installation provides `libplainroot-render.so`,
+`include/plainroot/render/render.h`, and the `plainroot-render` pkg-config module.
 Consumers can find the dependency with Meson:
 
 ```meson
-render_dep = dependency('lattice-render', version: '>= 0.1.0')
+render_dep = dependency('plainroot-render', version: '>= 0.1.0')
 ```
 
 ## API lifecycle
 
 Initialize a command with `struct_size = sizeof(command)` and a command type
-from `lattice_render_command_type_v1`. Then create a list, emit commands, read
+from `plainroot_render_command_type_v1`. Then create a list, emit commands, read
 them by index, and destroy the list. `emit()` copies string and spectrum data;
 the input buffers only need to remain valid for the duration of the call.
 
-The exported ABI is identified by `LATTICE_RENDER_ABI_VERSION`. Public
+The exported ABI is identified by `PLAINROOT_RENDER_ABI_VERSION`. Public
 functions and command structures use the `_v1` suffix where their layout is
 part of the ABI. The library uses a shared object ABI version and explicit
 symbol visibility.
 
-The additive `lattice_render_command_v2` list supports image draws using a
-renderer-owned `lattice_render_image_id` and normalized source UVs, plus text
-draws using immutable `lattice_render_text_layout` objects from
-`<lattice/render/text.h>`. Extended lists retain text layouts and copy any
+The additive `plainroot_render_command_v2` list supports image draws using a
+renderer-owned `plainroot_render_image_id` and normalized source UVs, plus text
+draws using immutable `plainroot_render_text_layout` objects from
+`<plainroot/render/text.h>`. Extended lists retain text layouts and copy any
 string or spectrum payloads. A v2 layout command places the run's visual left
 edge at `base.x` and its baseline at `base.y` for both LTR and RTL text. The
 owning graphics API defines the coordinate units and scale applied to a
 submitted frame.
 
 The v2 list also supports solid convex polygon fills. Set the command type to
-`LATTICE_RENDER_COMMAND_CONVEX_POLYGON`, provide the polygon bounds in
+`PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON`, provide the polygon bounds in
 `base.x/y/width/height`, the vertex count in `base.bar_count`, and absolute
 logical vertex coordinates as `[x, y]` pairs in `base.spectrum`. Use 3 to 64
 vertices in clockwise or counterclockwise order. The command validator checks
@@ -71,15 +71,15 @@ Command lists are not internally synchronized; callers must serialize mutation
 and reading. This is a scene-command foundation, not a complete display-list
 or UI toolkit. It defines generic image handles, shaped text layouts, and
 commands; the graphics backend defines resource ownership and frame submission
-while preserving these neutral command types. `lattice-ui` builds reusable
-widgets on these commands, and the planned `lattice-toolkit` integrates UI with
+while preserving these neutral command types. `plainroot-ui` builds reusable
+widgets on these commands, and the planned `plainroot-toolkit` integrates UI with
 application, window, input, and rendering lifecycles. Keep window-system and
 GPU resource handles out of this library so other backends and headless
 consumers can use it.
 
 ## Reusable text layouts
 
-`<lattice/render/text.h>` provides an additive text ABI using HarfBuzz
+`<plainroot/render/text.h>` provides an additive text ABI using HarfBuzz
 (required version 2.8.2 or later). Create an immutable context from OpenType
 font bytes and a collection face index, then create immutable layouts from
 UTF-8, a logical font size, explicit LTR/RTL direction, and optional script and
@@ -108,7 +108,7 @@ font's default variation coordinates and shaping features. The v2 context can
 select variable-axis coordinates but does not yet expose per-run OpenType
 shaping-feature overrides. Invalid UTF-8,
 control characters, and line separators are rejected. Missing characters use
-glyph zero, and empty runs are supported. `lattice-ui` owns paragraph bidi
+glyph zero, and empty runs are supported. `plainroot-ui` owns paragraph bidi
 resolution, fallback selection, line breaking, wrapping, alignment, and caret
 navigation. Byte clusters describe shaping associations and are not a complete
 caret or hit-testing interface. Immutable contexts/layouts can be used from

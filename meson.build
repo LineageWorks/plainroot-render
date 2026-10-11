@@ -1,5 +1,5 @@
 project(
-  'lattice-render',
+  'plainroot-render',
   'cpp',
   version: '0.3.0',
   license: 'LGPL-3.0-or-later',
@@ -16,35 +16,35 @@ harfbuzz_dep = dependency('harfbuzz', version: '>= 2.8.2')
 fribidi_dep = dependency('fribidi', version: '>= 1.0.0')
 
 render_library = library(
-  'lattice-render',
+  'plainroot-render',
   'src/render.cpp',
   'src/text.cpp',
   'src/text_layout.cpp',
   'src/text_paragraph.cpp',
   dependencies: [harfbuzz_dep, fribidi_dep],
   include_directories: include_directories('include'),
-  cpp_args: ['-DLATTICE_RENDER_BUILD', '-fvisibility-inlines-hidden'],
+  cpp_args: ['-DPLAINROOT_RENDER_BUILD', '-fvisibility-inlines-hidden'],
   version: meson.project_version(),
   soversion: '0',
   gnu_symbol_visibility: 'hidden',
   install: true,
 )
 
-install_headers('include/lattice/render/render.h',
-  'include/lattice/render/text.h',
-  subdir: 'lattice/render')
+install_headers('include/plainroot/render/render.h',
+  'include/plainroot/render/text.h',
+  subdir: 'plainroot/render')
 
 pkg = import('pkgconfig')
 pkg.generate(
   render_library,
-  name: 'lattice-render',
-  description: 'Platform independent render command API for LatticeDesktop',
+  name: 'plainroot-render',
+  description: 'Platform independent render command API for PlainrootDE',
   version: meson.project_version(),
   subdirs: '.',
 )
 
 shape_command_tests = executable(
-  'lattice-render-shape-command-tests',
+  'plainroot-render-shape-command-tests',
   'tests/shape_commands_test.cpp',
   dependencies: declare_dependency(link_with: render_library,
                                    include_directories: include_directories('include')),
@@ -52,7 +52,7 @@ shape_command_tests = executable(
 test('render shape command validation', shape_command_tests)
 
 text_bidi_tests = executable(
-  'lattice-render-text-bidi-tests',
+  'plainroot-render-text-bidi-tests',
   'tests/text_bidi_test.cpp',
   dependencies: declare_dependency(
     link_with: render_library,

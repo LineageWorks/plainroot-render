@@ -1,4 +1,4 @@
-#include <lattice/render/text.h>
+#include <plainroot/render/text.h>
 
 #include "text_internal.hpp"
 
@@ -22,8 +22,8 @@ struct Token {
   size_t length = 0;
   bool whitespace = false;
   bool line_break = false;
-  lattice_render_text_layout* layout = nullptr;
-  lattice_render_text_metrics_v1 metrics{};
+  plainroot_render_text_layout* layout = nullptr;
+  plainroot_render_text_metrics_v1 metrics{};
 
   Token() = default;
   Token(const Token&) = delete;
@@ -35,7 +35,7 @@ struct Token {
         layout(std::exchange(other.layout, nullptr)), metrics(other.metrics) {}
   Token& operator=(Token&& other) noexcept {
     if (this == &other) return *this;
-    lattice_render_text_layout_destroy(layout);
+    plainroot_render_text_layout_destroy(layout);
     run_index = other.run_index;
     offset = other.offset;
     length = other.length;
@@ -45,7 +45,7 @@ struct Token {
     metrics = other.metrics;
     return *this;
   }
-  ~Token() { lattice_render_text_layout_destroy(layout); }
+  ~Token() { plainroot_render_text_layout_destroy(layout); }
 };
 
 uint32_t decode_utf8(const char* text, size_t length, size_t* offset) {
@@ -76,9 +76,9 @@ bool is_break_space(uint32_t codepoint) {
          codepoint == 0x205f || codepoint == 0x3000;
 }
 
-bool collect_tokens(const lattice_render_text_context* context,
-                    const lattice_render_text_paragraph_options_v1* options,
-                    const lattice_render_text_run_v1* runs, size_t run_count,
+bool collect_tokens(const plainroot_render_text_context* context,
+                    const plainroot_render_text_paragraph_options_v1* options,
+                    const plainroot_render_text_run_v1* runs, size_t run_count,
                     std::vector<Token>* tokens) {
   for (size_t run_index = 0; run_index < run_count; ++run_index) {
     const auto& run = runs[run_index];
@@ -120,7 +120,7 @@ bool collect_tokens(const lattice_render_text_context* context,
       token.whitespace = whitespace;
       if (!whitespace) {
         std::string_view part = text.substr(token.offset, token.length);
-        lattice_render_text_layout_options_v1 layout_options{};
+        plainroot_render_text_layout_options_v1 layout_options{};
         layout_options.struct_size = sizeof(layout_options);
         layout_options.utf8 = part.data();
         layout_options.utf8_length = static_cast<uint32_t>(part.size());
@@ -128,13 +128,13 @@ bool collect_tokens(const lattice_render_text_context* context,
         layout_options.direction = options->direction;
         layout_options.script_tag = options->script_tag;
         layout_options.language = options->language;
-        token.layout = lattice_render_text_layout_create_v1(context,
+        token.layout = plainroot_render_text_layout_create_v1(context,
                                                             &layout_options);
         if (token.layout == nullptr) return false;
         token.metrics.struct_size = sizeof(token.metrics);
-        if (!lattice_render_text_layout_metrics_v1(token.layout,
+        if (!plainroot_render_text_layout_metrics_v1(token.layout,
                                                    &token.metrics)) {
-          lattice_render_text_layout_destroy(token.layout);
+          plainroot_render_text_layout_destroy(token.layout);
           return false;
         }
       }
@@ -145,10 +145,10 @@ bool collect_tokens(const lattice_render_text_context* context,
   return true;
 }
 
-void finish_line(lattice_render_text_paragraph_layout* paragraph,
+void finish_line(plainroot_render_text_paragraph_layout* paragraph,
                  std::vector<Token>* current, float line_spacing,
-                 const lattice_render_text_metrics_v1& empty_metrics,
-                 const lattice_render_text_run_v1* runs, uint32_t direction,
+                 const plainroot_render_text_metrics_v1& empty_metrics,
+                 const plainroot_render_text_run_v1* runs, uint32_t direction,
                  float max_width) {
   float ascent = empty_metrics.ascent;
   float descent = empty_metrics.descent;
@@ -161,7 +161,7 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
     line_gap = std::max(line_gap, token.metrics.line_gap);
     width += token.metrics.advance_x;
   }
-  const float line_origin = direction == LATTICE_RENDER_TEXT_RTL &&
+  const float line_origin = direction == PLAINROOT_RENDER_TEXT_RTL &&
                                     max_width > width
                                 ? max_width - width
                                 : 0.0F;
@@ -192,7 +192,7 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
           logical_text.data(), logical_text.size(), &offset)));
     std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
     std::vector<FriBidiLevel> levels(logical.size());
-    FriBidiParType base_direction = direction == LATTICE_RENDER_TEXT_RTL
+    FriBidiParType base_direction = direction == PLAINROOT_RENDER_TEXT_RTL
                                         ? FRIBIDI_PAR_RTL
                                         : FRIBIDI_PAR_LTR;
     if (fribidi_log2vis(logical.data(),
@@ -210,10 +210,10 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
                          return token_visual_start[left] <
                                 token_visual_start[right];
                        });
-    } else if (direction == LATTICE_RENDER_TEXT_RTL) {
+    } else if (direction == PLAINROOT_RENDER_TEXT_RTL) {
       std::reverse(visual_order.begin(), visual_order.end());
     }
-  } else if (direction == LATTICE_RENDER_TEXT_RTL) {
+  } else if (direction == PLAINROOT_RENDER_TEXT_RTL) {
     std::reverse(visual_order.begin(), visual_order.end());
   }
   float consumed_width = 0.0F;
@@ -223,7 +223,7 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
   for (size_t token_index : visual_order) {
     auto& token = (*current)[token_index];
     if (token.layout == nullptr) continue;
-    lattice_render_text_paragraph_layout::Fragment fragment;
+    plainroot_render_text_paragraph_layout::Fragment fragment;
     fragment.run_index = token.run_index;
     fragment.source_offset = token.offset;
     fragment.source_length = token.length;
@@ -247,11 +247,11 @@ void finish_line(lattice_render_text_paragraph_layout* paragraph,
 
 extern "C" {
 
-lattice_render_text_paragraph_layout*
-lattice_render_text_paragraph_layout_create_v1(
-    const lattice_render_text_context* context,
-    const lattice_render_text_paragraph_options_v1* options,
-    const lattice_render_text_run_v1* runs, size_t run_count) {
+plainroot_render_text_paragraph_layout*
+plainroot_render_text_paragraph_layout_create_v1(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_paragraph_options_v1* options,
+    const plainroot_render_text_run_v1* runs, size_t run_count) {
   if (context == nullptr || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       (run_count != 0 && runs == nullptr) ||
@@ -259,30 +259,30 @@ lattice_render_text_paragraph_layout_create_v1(
       !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
       options->font_size > 4096.0F ||
       !std::isfinite(options->line_spacing) || options->line_spacing < 0.0F ||
-      (options->direction != LATTICE_RENDER_TEXT_LTR &&
-       options->direction != LATTICE_RENDER_TEXT_RTL))
+      (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
+       options->direction != PLAINROOT_RENDER_TEXT_RTL))
     return nullptr;
   try {
     std::vector<Token> tokens;
     if (!collect_tokens(context, options, runs, run_count, &tokens))
       return nullptr;
-    lattice_render_text_layout_options_v1 empty_options{};
+    plainroot_render_text_layout_options_v1 empty_options{};
     empty_options.struct_size = sizeof(empty_options);
     empty_options.font_size = options->font_size;
     empty_options.direction = options->direction;
     empty_options.script_tag = options->script_tag;
     empty_options.language = options->language;
-    std::unique_ptr<lattice_render_text_layout, decltype(
-        &lattice_render_text_layout_destroy)> empty_layout(
-            lattice_render_text_layout_create_v1(context, &empty_options),
-            lattice_render_text_layout_destroy);
+    std::unique_ptr<plainroot_render_text_layout, decltype(
+        &plainroot_render_text_layout_destroy)> empty_layout(
+            plainroot_render_text_layout_create_v1(context, &empty_options),
+            plainroot_render_text_layout_destroy);
     if (empty_layout == nullptr) return nullptr;
-    lattice_render_text_metrics_v1 empty_metrics{};
+    plainroot_render_text_metrics_v1 empty_metrics{};
     empty_metrics.struct_size = sizeof(empty_metrics);
-    if (!lattice_render_text_layout_metrics_v1(empty_layout.get(),
+    if (!plainroot_render_text_layout_metrics_v1(empty_layout.get(),
                                                 &empty_metrics))
       return nullptr;
-    auto paragraph = std::make_unique<lattice_render_text_paragraph_layout>();
+    auto paragraph = std::make_unique<plainroot_render_text_paragraph_layout>();
     std::vector<Token> current;
     std::vector<Token> pending_space;
     float current_width = 0.0F;
@@ -314,7 +314,7 @@ lattice_render_text_paragraph_layout_create_v1(
         // the selected font. Whitespace-only input still produces line boxes.
         const auto& run = runs[token.run_index];
         std::string_view part(run.utf8 + token.offset, token.length);
-        lattice_render_text_layout_options_v1 layout_options{};
+        plainroot_render_text_layout_options_v1 layout_options{};
         layout_options.struct_size = sizeof(layout_options);
         layout_options.utf8 = part.data();
         layout_options.utf8_length = static_cast<uint32_t>(part.size());
@@ -322,14 +322,14 @@ lattice_render_text_paragraph_layout_create_v1(
         layout_options.direction = options->direction;
         layout_options.script_tag = options->script_tag;
         layout_options.language = options->language;
-        token.layout = lattice_render_text_layout_create_v1(context,
+        token.layout = plainroot_render_text_layout_create_v1(context,
                                                             &layout_options);
         if (token.layout == nullptr) {
           discard_pending();
           return nullptr;
         }
         token.metrics.struct_size = sizeof(token.metrics);
-        if (!lattice_render_text_layout_metrics_v1(token.layout,
+        if (!plainroot_render_text_layout_metrics_v1(token.layout,
                                                    &token.metrics)) {
           discard_pending();
           return nullptr;
@@ -373,14 +373,14 @@ lattice_render_text_paragraph_layout_create_v1(
   }
 }
 
-void lattice_render_text_paragraph_layout_destroy(
-    lattice_render_text_paragraph_layout* paragraph) {
+void plainroot_render_text_paragraph_layout_destroy(
+    plainroot_render_text_paragraph_layout* paragraph) {
   delete paragraph;
 }
 
-int lattice_render_text_paragraph_layout_metrics_v1(
-    const lattice_render_text_paragraph_layout* paragraph,
-    lattice_render_text_paragraph_metrics_v1* metrics) {
+int plainroot_render_text_paragraph_layout_metrics_v1(
+    const plainroot_render_text_paragraph_layout* paragraph,
+    plainroot_render_text_paragraph_metrics_v1* metrics) {
   if (paragraph == nullptr || metrics == nullptr ||
       metrics->struct_size != sizeof(*metrics))
     return 0;
@@ -389,9 +389,9 @@ int lattice_render_text_paragraph_layout_metrics_v1(
   return 1;
 }
 
-int lattice_render_text_paragraph_layout_line_v1(
-    const lattice_render_text_paragraph_layout* paragraph, size_t index,
-    lattice_render_text_paragraph_line_v1* line) {
+int plainroot_render_text_paragraph_layout_line_v1(
+    const plainroot_render_text_paragraph_layout* paragraph, size_t index,
+    plainroot_render_text_paragraph_line_v1* line) {
   if (paragraph == nullptr || line == nullptr ||
       line->struct_size != sizeof(*line) || index >= paragraph->lines.size())
     return 0;
@@ -400,9 +400,9 @@ int lattice_render_text_paragraph_layout_line_v1(
   return 1;
 }
 
-int lattice_render_text_paragraph_layout_fragment_v1(
-    const lattice_render_text_paragraph_layout* paragraph, size_t index,
-    lattice_render_text_paragraph_fragment_v1* fragment) {
+int plainroot_render_text_paragraph_layout_fragment_v1(
+    const plainroot_render_text_paragraph_layout* paragraph, size_t index,
+    plainroot_render_text_paragraph_fragment_v1* fragment) {
   if (paragraph == nullptr || fragment == nullptr ||
       fragment->struct_size != sizeof(*fragment) ||
       index >= paragraph->fragments.size())

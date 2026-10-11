@@ -1,4 +1,4 @@
-#include <lattice/render/text.h>
+#include <plainroot/render/text.h>
 
 #include "text_internal.hpp"
 
@@ -59,22 +59,22 @@ bool valid_run(const char* text, uint32_t length) {
 
 extern "C" {
 
-static lattice_render_text_layout* create_shaped_layout(
-    const lattice_render_text_context* context,
-    const lattice_render_text_layout_options_v1* options) {
+static plainroot_render_text_layout* create_shaped_layout(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v1* options) {
   if (context == nullptr || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
           static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
       !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
       options->font_size > 4096.0F ||
-      (options->direction != LATTICE_RENDER_TEXT_LTR &&
-       options->direction != LATTICE_RENDER_TEXT_RTL) ||
+      (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
+       options->direction != PLAINROOT_RENDER_TEXT_RTL) ||
       !valid_run(options->utf8, options->utf8_length))
     return nullptr;
 
   try {
-    auto layout = std::make_unique<lattice_render_text_layout>();
+    auto layout = std::make_unique<plainroot_render_text_layout>();
     layout->font = context->font;
     if (options->utf8_length != 0)
       layout->text.assign(options->utf8, options->utf8_length);
@@ -98,7 +98,7 @@ static lattice_render_text_layout* create_shaped_layout(
     hb_font_set_scale(font.get(), static_cast<int>(upem),
                       static_cast<int>(upem));
     hb_buffer_set_direction(
-        buffer.get(), options->direction == LATTICE_RENDER_TEXT_LTR
+        buffer.get(), options->direction == PLAINROOT_RENDER_TEXT_LTR
                           ? HB_DIRECTION_LTR
                           : HB_DIRECTION_RTL);
     if (options->script_tag != 0)
@@ -142,7 +142,7 @@ static lattice_render_text_layout* create_shaped_layout(
     double ink_bottom = 0.0;
     bool have_ink = false;
     for (unsigned i = 0; i < count; ++i) {
-      lattice_render_text_glyph_v1 glyph{};
+      plainroot_render_text_glyph_v1 glyph{};
       glyph.struct_size = sizeof(glyph);
       glyph.glyph_id = infos[i].codepoint;
       glyph.cluster = infos[i].cluster;
@@ -197,17 +197,17 @@ static lattice_render_text_layout* create_shaped_layout(
   }
 }
 
-lattice_render_text_layout* lattice_render_text_layout_create_v1(
-    const lattice_render_text_context* context,
-    const lattice_render_text_layout_options_v1* options) {
+plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v1* options) {
   if (context == nullptr || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
           static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
       !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
       options->font_size > 4096.0F ||
-      (options->direction != LATTICE_RENDER_TEXT_LTR &&
-       options->direction != LATTICE_RENDER_TEXT_RTL) ||
+      (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
+       options->direction != PLAINROOT_RENDER_TEXT_RTL) ||
       !valid_run(options->utf8, options->utf8_length))
     return nullptr;
 
@@ -257,7 +257,7 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
     std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
     std::vector<FriBidiLevel> levels(logical.size());
     FriBidiParType base_direction =
-        options->direction == LATTICE_RENDER_TEXT_RTL ? FRIBIDI_PAR_RTL
+        options->direction == PLAINROOT_RENDER_TEXT_RTL ? FRIBIDI_PAR_RTL
                                                        : FRIBIDI_PAR_LTR;
     if (fribidi_log2vis(logical.data(), count, &base_direction, nullptr,
                         logical_to_visual.data(), nullptr,
@@ -296,10 +296,10 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
     });
 
     if (runs.size() == 1 && !runs.front().rtl &&
-        options->direction == LATTICE_RENDER_TEXT_LTR)
+        options->direction == PLAINROOT_RENDER_TEXT_LTR)
       return create_shaped_layout(context, options);
 
-    auto layout = std::make_unique<lattice_render_text_layout>();
+    auto layout = std::make_unique<plainroot_render_text_layout>();
     layout->font = context->font;
     layout->text.assign(options->utf8, options->utf8_length);
     layout->metrics.struct_size = sizeof(layout->metrics);
@@ -318,16 +318,16 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
       const size_t byte_start = codepoints[run.first].byte_offset;
       const size_t byte_end = codepoints[run.end - 1].byte_offset +
                               codepoints[run.end - 1].byte_length;
-      lattice_render_text_layout_options_v1 run_options = *options;
+      plainroot_render_text_layout_options_v1 run_options = *options;
       run_options.utf8 = options->utf8 + byte_start;
       run_options.utf8_length = static_cast<uint32_t>(byte_end - byte_start);
-      run_options.direction = run.rtl ? LATTICE_RENDER_TEXT_RTL
-                                      : LATTICE_RENDER_TEXT_LTR;
+      run_options.direction = run.rtl ? PLAINROOT_RENDER_TEXT_RTL
+                                      : PLAINROOT_RENDER_TEXT_LTR;
       run_options.script_tag = run.script_tag;
-      std::unique_ptr<lattice_render_text_layout, decltype(
-          &lattice_render_text_layout_destroy)> shaped(
+      std::unique_ptr<plainroot_render_text_layout, decltype(
+          &plainroot_render_text_layout_destroy)> shaped(
               create_shaped_layout(context, &run_options),
-              lattice_render_text_layout_destroy);
+              plainroot_render_text_layout_destroy);
       if (shaped == nullptr) return nullptr;
 
       const float run_width = shaped->metrics.advance_x;
@@ -380,22 +380,22 @@ lattice_render_text_layout* lattice_render_text_layout_create_v1(
   }
 }
 
-lattice_render_text_layout* lattice_render_text_layout_retain(
-    const lattice_render_text_layout* layout) {
+plainroot_render_text_layout* plainroot_render_text_layout_retain(
+    const plainroot_render_text_layout* layout) {
   if (layout != nullptr)
     layout->references.fetch_add(1, std::memory_order_relaxed);
-  return const_cast<lattice_render_text_layout*>(layout);
+  return const_cast<plainroot_render_text_layout*>(layout);
 }
 
-void lattice_render_text_layout_destroy(lattice_render_text_layout* layout) {
+void plainroot_render_text_layout_destroy(plainroot_render_text_layout* layout) {
   if (layout != nullptr &&
       layout->references.fetch_sub(1, std::memory_order_acq_rel) == 1)
     delete layout;
 }
 
-int lattice_render_text_layout_metrics_v1(
-    const lattice_render_text_layout* layout,
-    lattice_render_text_metrics_v1* metrics) {
+int plainroot_render_text_layout_metrics_v1(
+    const plainroot_render_text_layout* layout,
+    plainroot_render_text_metrics_v1* metrics) {
   if (layout == nullptr || metrics == nullptr ||
       metrics->struct_size != sizeof(*metrics))
     return 0;
@@ -403,14 +403,14 @@ int lattice_render_text_layout_metrics_v1(
   return 1;
 }
 
-size_t lattice_render_text_layout_glyph_count(
-    const lattice_render_text_layout* layout) {
+size_t plainroot_render_text_layout_glyph_count(
+    const plainroot_render_text_layout* layout) {
   return layout != nullptr ? layout->glyphs.size() : 0;
 }
 
-int lattice_render_text_layout_glyph_v1(
-    const lattice_render_text_layout* layout, size_t index,
-    lattice_render_text_glyph_v1* glyph) {
+int plainroot_render_text_layout_glyph_v1(
+    const plainroot_render_text_layout* layout, size_t index,
+    plainroot_render_text_glyph_v1* glyph) {
   if (layout == nullptr || glyph == nullptr ||
       glyph->struct_size != sizeof(*glyph) || index >= layout->glyphs.size())
     return 0;
@@ -418,9 +418,9 @@ int lattice_render_text_layout_glyph_v1(
   return 1;
 }
 
-int lattice_render_text_layout_font_v1(
-    const lattice_render_text_layout* layout,
-    lattice_render_text_font_v1* font) {
+int plainroot_render_text_layout_font_v1(
+    const plainroot_render_text_layout* layout,
+    plainroot_render_text_font_v1* font) {
   if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font))
     return 0;
   *font = {sizeof(*font), layout->font->id, layout->font->bytes.data(),
@@ -428,9 +428,9 @@ int lattice_render_text_layout_font_v1(
   return 1;
 }
 
-int lattice_render_text_layout_font_v2(
-    const lattice_render_text_layout* layout,
-    lattice_render_text_font_v2* font) {
+int plainroot_render_text_layout_font_v2(
+    const plainroot_render_text_layout* layout,
+    plainroot_render_text_font_v2* font) {
   if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font))
     return 0;
   *font = {sizeof(*font), layout->font->id, layout->font->bytes.data(),
@@ -439,8 +439,8 @@ int lattice_render_text_layout_font_v2(
   return 1;
 }
 
-const char* lattice_render_text_layout_utf8(
-    const lattice_render_text_layout* layout, uint32_t* length) {
+const char* plainroot_render_text_layout_utf8(
+    const plainroot_render_text_layout* layout, uint32_t* length) {
   if (length != nullptr)
     *length = layout != nullptr ? static_cast<uint32_t>(layout->text.size()) : 0;
   return layout != nullptr ? layout->text.c_str() : nullptr;

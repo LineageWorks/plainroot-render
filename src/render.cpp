@@ -1,5 +1,5 @@
-#include <lattice/render/render.h>
-#include <lattice/render/text.h>
+#include <plainroot/render/render.h>
+#include <plainroot/render/text.h>
 
 #include <algorithm>
 #include <cmath>
@@ -12,17 +12,17 @@
 namespace {
 
 struct OwnedCommand {
-  lattice_render_command_v1 value{};
+  plainroot_render_command_v1 value{};
   std::string text;
   std::vector<double> spectrum;
 };
 
 struct OwnedCommandV2 {
-  lattice_render_command_v2 value{};
+  plainroot_render_command_v2 value{};
   std::string text;
   std::vector<double> spectrum;
-  lattice_render_text_layout *layout = nullptr;
-  ~OwnedCommandV2() { lattice_render_text_layout_destroy(layout); }
+  plainroot_render_text_layout *layout = nullptr;
+  ~OwnedCommandV2() { plainroot_render_text_layout_destroy(layout); }
   OwnedCommandV2() = default;
   OwnedCommandV2(OwnedCommandV2&& other) noexcept
       : value(other.value), text(std::move(other.text)),
@@ -30,7 +30,7 @@ struct OwnedCommandV2 {
         layout(std::exchange(other.layout, nullptr)) {}
   OwnedCommandV2& operator=(OwnedCommandV2&& other) noexcept {
     if (this == &other) return *this;
-    lattice_render_text_layout_destroy(layout);
+    plainroot_render_text_layout_destroy(layout);
     value = other.value;
     text = std::move(other.text);
     spectrum = std::move(other.spectrum);
@@ -46,7 +46,7 @@ bool finite_rect(float x, float y, float width, float height) {
          std::isfinite(height) && width > 0.0F && height > 0.0F;
 }
 
-bool valid_convex_polygon(const lattice_render_command_v1& base) {
+bool valid_convex_polygon(const plainroot_render_command_v1& base) {
   if (!finite_rect(base.x, base.y, base.width, base.height) ||
       !std::isfinite(base.x + base.width) ||
       !std::isfinite(base.y + base.height) ||
@@ -107,13 +107,13 @@ bool valid_text(const char *text) {
   return length <= 4096;
 }
 
-bool valid_command(const lattice_render_command_v1 &command) {
-  if (command.struct_size < sizeof(lattice_render_command_v1)) return false;
-  if (command.type != LATTICE_RENDER_COMMAND_CLEAR_COLOR &&
-      command.type != LATTICE_RENDER_COMMAND_RECTANGLE &&
-      command.type != LATTICE_RENDER_COMMAND_ELLIPSE &&
-      command.type != LATTICE_RENDER_COMMAND_TEXT &&
-      command.type != LATTICE_RENDER_COMMAND_SPECTRUM_BARS)
+bool valid_command(const plainroot_render_command_v1 &command) {
+  if (command.struct_size < sizeof(plainroot_render_command_v1)) return false;
+  if (command.type != PLAINROOT_RENDER_COMMAND_CLEAR_COLOR &&
+      command.type != PLAINROOT_RENDER_COMMAND_RECTANGLE &&
+      command.type != PLAINROOT_RENDER_COMMAND_ELLIPSE &&
+      command.type != PLAINROOT_RENDER_COMMAND_TEXT &&
+      command.type != PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS)
     return false;
   if (!std::all_of(std::begin(command.color), std::end(command.color),
                    [](float value) {
@@ -121,19 +121,19 @@ bool valid_command(const lattice_render_command_v1 &command) {
                             value <= 1.0F;
                    }))
     return false;
-  if ((command.type == LATTICE_RENDER_COMMAND_RECTANGLE ||
-       command.type == LATTICE_RENDER_COMMAND_ELLIPSE) &&
+  if ((command.type == PLAINROOT_RENDER_COMMAND_RECTANGLE ||
+       command.type == PLAINROOT_RENDER_COMMAND_ELLIPSE) &&
       (!finite_rect(command.x, command.y, command.width, command.height) ||
        !std::isfinite(command.corner_radius) || command.corner_radius < 0.0F))
     return false;
-  if (command.type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS &&
+  if (command.type == PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS &&
       (!finite_rect(command.x, command.y, command.width, command.height) ||
        command.bar_count == 0 || command.spectrum == nullptr ||
        command.spectrum_count < command.bar_count ||
        !std::isfinite(command.bar_gap) || command.bar_gap < 0.0F ||
        !std::isfinite(command.corner_radius) || command.corner_radius < 0.0F))
     return false;
-  if (command.type == LATTICE_RENDER_COMMAND_TEXT &&
+  if (command.type == PLAINROOT_RENDER_COMMAND_TEXT &&
       (!valid_text(command.text) ||
        !std::isfinite(command.x) || !std::isfinite(command.y) ||
        !std::isfinite(command.font_size) || command.font_size < 1.0F ||
@@ -143,7 +143,7 @@ bool valid_command(const lattice_render_command_v1 &command) {
       !finite_rect(command.clip_x, command.clip_y, command.clip_width,
                    command.clip_height))
     return false;
-  if (command.type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS) {
+  if (command.type == PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS) {
     for (uint32_t index = 0; index < command.bar_count; ++index)
       if (!std::isfinite(command.spectrum[index]) ||
           command.spectrum[index] < 0.0)
@@ -152,18 +152,18 @@ bool valid_command(const lattice_render_command_v1 &command) {
   return true;
 }
 
-bool valid_command_v2(const lattice_render_command_v2& command) {
+bool valid_command_v2(const plainroot_render_command_v2& command) {
   if (command.struct_size < sizeof(command) ||
       command.base.struct_size < sizeof(command.base)) return false;
-  if (command.base.type >= LATTICE_RENDER_COMMAND_CLEAR_COLOR &&
-      command.base.type <= LATTICE_RENDER_COMMAND_SPECTRUM_BARS)
+  if (command.base.type >= PLAINROOT_RENDER_COMMAND_CLEAR_COLOR &&
+      command.base.type <= PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS)
     return command.image_id == 0 && command.layout == nullptr &&
            valid_command(command.base);
-  if (command.base.type == LATTICE_RENDER_COMMAND_ELLIPSE)
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_ELLIPSE)
     return command.image_id == 0 && command.layout == nullptr &&
            valid_command(command.base);
-  if (command.base.type == LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE ||
-      command.base.type == LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE) {
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE ||
+      command.base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE) {
     const auto& base = command.base;
     if (command.image_id != 0 || command.layout != nullptr ||
         !finite_rect(base.x, base.y, base.width, base.height) ||
@@ -204,10 +204,10 @@ bool valid_command_v2(const lattice_render_command_v2& command) {
                                 value <= 1.0F;
                        });
   }
-  if (command.base.type == LATTICE_RENDER_COMMAND_CONVEX_POLYGON)
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON)
     return command.image_id == 0 && command.layout == nullptr &&
            valid_convex_polygon(command.base);
-  if (command.base.type == LATTICE_RENDER_COMMAND_IMAGE) {
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_IMAGE) {
     if (command.image_id == 0 || command.layout != nullptr ||
         !finite_rect(command.base.x, command.base.y, command.base.width,
                      command.base.height) ||
@@ -227,7 +227,7 @@ bool valid_command_v2(const lattice_render_command_v2& command) {
                                 value <= 1.0F;
                        });
   }
-  if (command.base.type == LATTICE_RENDER_COMMAND_TEXT_LAYOUT) {
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_TEXT_LAYOUT) {
     return command.image_id == 0 && command.layout != nullptr &&
            std::isfinite(command.base.x) &&
            std::isfinite(command.base.y) &&
@@ -245,50 +245,50 @@ bool valid_command_v2(const lattice_render_command_v2& command) {
 
 }  // namespace
 
-struct lattice_render_command_list {
+struct plainroot_render_command_list {
   std::vector<OwnedCommand> commands;
 };
 
-struct lattice_render_command_list_v2 {
+struct plainroot_render_command_list_v2 {
   std::vector<OwnedCommandV2> commands;
 };
 
 extern "C" {
 
-uint32_t lattice_render_abi_version(void) { return LATTICE_RENDER_ABI_VERSION; }
+uint32_t plainroot_render_abi_version(void) { return PLAINROOT_RENDER_ABI_VERSION; }
 
-int lattice_render_command_validate_v1(
-    const lattice_render_command_v1 *command) {
+int plainroot_render_command_validate_v1(
+    const plainroot_render_command_v1 *command) {
   return command != nullptr && valid_command(*command) ? 1 : 0;
 }
 
-lattice_render_command_list *lattice_render_command_list_create(void) {
-  return new (std::nothrow) lattice_render_command_list;
+plainroot_render_command_list *plainroot_render_command_list_create(void) {
+  return new (std::nothrow) plainroot_render_command_list;
 }
 
-void lattice_render_command_list_destroy(lattice_render_command_list *list) {
+void plainroot_render_command_list_destroy(plainroot_render_command_list *list) {
   delete list;
 }
 
-void lattice_render_command_list_clear(lattice_render_command_list *list) {
+void plainroot_render_command_list_clear(plainroot_render_command_list *list) {
   if (list != nullptr) list->commands.clear();
 }
 
-size_t lattice_render_command_list_count(
-    const lattice_render_command_list *list) {
+size_t plainroot_render_command_list_count(
+    const plainroot_render_command_list *list) {
   return list == nullptr ? 0 : list->commands.size();
 }
 
-int lattice_render_command_list_emit(lattice_render_command_list *list,
-                                     const lattice_render_command_v1 *command) {
-  if (list == nullptr || !lattice_render_command_validate_v1(command))
+int plainroot_render_command_list_emit(plainroot_render_command_list *list,
+                                     const plainroot_render_command_v1 *command) {
+  if (list == nullptr || !plainroot_render_command_validate_v1(command))
     return 0;
   try {
     OwnedCommand owned;
     owned.value = *command;
-    if (command->type == LATTICE_RENDER_COMMAND_TEXT)
+    if (command->type == PLAINROOT_RENDER_COMMAND_TEXT)
       owned.text = command->text;
-    if (command->type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS)
+    if (command->type == PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS)
       owned.spectrum.assign(command->spectrum,
                             command->spectrum + command->spectrum_count);
     owned.value.text = owned.text.empty() ? nullptr : owned.text.c_str();
@@ -300,57 +300,57 @@ int lattice_render_command_list_emit(lattice_render_command_list *list,
   }
 }
 
-int lattice_render_command_list_get(const lattice_render_command_list *list,
+int plainroot_render_command_list_get(const plainroot_render_command_list *list,
                                     size_t index,
-                                    lattice_render_command_v1 *command) {
+                                    plainroot_render_command_v1 *command) {
   if (list == nullptr || command == nullptr || index >= list->commands.size() ||
-      command->struct_size < sizeof(lattice_render_command_v1))
+      command->struct_size < sizeof(plainroot_render_command_v1))
     return 0;
   const auto &owned = list->commands[index];
   *command = owned.value;
   command->text = owned.text.empty() ? nullptr : owned.text.c_str();
   command->spectrum =
       owned.spectrum.empty() ? nullptr : owned.spectrum.data();
-  command->struct_size = sizeof(lattice_render_command_v1);
+  command->struct_size = sizeof(plainroot_render_command_v1);
   return 1;
 }
 
-lattice_render_command_list_v2 *lattice_render_command_list_v2_create(void) {
-  return new (std::nothrow) lattice_render_command_list_v2;
+plainroot_render_command_list_v2 *plainroot_render_command_list_v2_create(void) {
+  return new (std::nothrow) plainroot_render_command_list_v2;
 }
-void lattice_render_command_list_v2_destroy(lattice_render_command_list_v2 *list) {
+void plainroot_render_command_list_v2_destroy(plainroot_render_command_list_v2 *list) {
   delete list;
 }
-void lattice_render_command_list_v2_clear(lattice_render_command_list_v2 *list) {
+void plainroot_render_command_list_v2_clear(plainroot_render_command_list_v2 *list) {
   if (list) list->commands.clear();
 }
-size_t lattice_render_command_list_v2_count(
-    const lattice_render_command_list_v2 *list) {
+size_t plainroot_render_command_list_v2_count(
+    const plainroot_render_command_list_v2 *list) {
   return list ? list->commands.size() : 0;
 }
-int lattice_render_command_v2_validate(const lattice_render_command_v2 *command) {
+int plainroot_render_command_v2_validate(const plainroot_render_command_v2 *command) {
   return command && valid_command_v2(*command) ? 1 : 0;
 }
-int lattice_render_command_list_v2_emit(lattice_render_command_list_v2 *list,
-                                       const lattice_render_command_v2 *command) {
-  if (!list || !lattice_render_command_v2_validate(command)) return 0;
+int plainroot_render_command_list_v2_emit(plainroot_render_command_list_v2 *list,
+                                       const plainroot_render_command_v2 *command) {
+  if (!list || !plainroot_render_command_v2_validate(command)) return 0;
   try {
     OwnedCommandV2 owned;
     owned.value = *command;
-    if (command->base.type == LATTICE_RENDER_COMMAND_TEXT) {
+    if (command->base.type == PLAINROOT_RENDER_COMMAND_TEXT) {
       owned.text = command->base.text;
       owned.value.base.text = owned.text.c_str();
     }
-    if (command->base.type == LATTICE_RENDER_COMMAND_SPECTRUM_BARS ||
-        command->base.type == LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE ||
-        command->base.type == LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE ||
-        command->base.type == LATTICE_RENDER_COMMAND_CONVEX_POLYGON) {
+    if (command->base.type == PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS ||
+        command->base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE ||
+        command->base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE ||
+        command->base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON) {
       owned.spectrum.assign(command->base.spectrum,
                             command->base.spectrum + command->base.spectrum_count);
       owned.value.base.spectrum = owned.spectrum.data();
     }
     if (command->layout != nullptr) {
-      owned.layout = lattice_render_text_layout_retain(command->layout);
+      owned.layout = plainroot_render_text_layout_retain(command->layout);
       if (owned.layout == nullptr) return 0;
       owned.value.layout = owned.layout;
     }
@@ -358,9 +358,9 @@ int lattice_render_command_list_v2_emit(lattice_render_command_list_v2 *list,
     return 1;
   } catch (...) { return 0; }
 }
-int lattice_render_command_list_v2_get(
-    const lattice_render_command_list_v2 *list, size_t index,
-    lattice_render_command_v2 *command) {
+int plainroot_render_command_list_v2_get(
+    const plainroot_render_command_list_v2 *list, size_t index,
+    plainroot_render_command_v2 *command) {
   if (!list || !command || command->struct_size < sizeof(*command) ||
       index >= list->commands.size()) return 0;
   const auto& owned = list->commands[index];

@@ -1,4 +1,4 @@
-#include <lattice/render/text.h>
+#include <plainroot/render/text.h>
 
 #include "text_internal.hpp"
 
@@ -12,7 +12,7 @@
 #include <utility>
 
 namespace {
-using Font = lattice_render_text_font_data;
+using Font = plainroot_render_text_font_data;
 std::atomic<uint64_t> next_font_id{1};
 }  // namespace
 
@@ -27,7 +27,7 @@ bool valid_axis_tag(uint32_t tag) {
 
 std::shared_ptr<Font> create_font(
     const void *font_data, size_t font_data_size, uint32_t face_index,
-    const lattice_render_text_variation_v1 *variations,
+    const plainroot_render_text_variation_v1 *variations,
     size_t variation_count) {
   if (!font_data || font_data_size == 0 ||
       font_data_size > std::numeric_limits<unsigned>::max() ||
@@ -83,30 +83,30 @@ std::shared_ptr<Font> create_font(
 }  // namespace
 
 extern "C" {
-lattice_render_text_context *lattice_render_text_context_create_v1(
-    const lattice_render_text_context_options_v1 *options) {
+plainroot_render_text_context *plainroot_render_text_context_create_v1(
+    const plainroot_render_text_context_options_v1 *options) {
   if (!options || options->struct_size != sizeof(*options)) return nullptr;
   try {
     auto font = create_font(options->font_data, options->font_data_size,
                             options->face_index, nullptr, 0);
     if (!font) return nullptr;
-    return new lattice_render_text_context{std::move(font)};
+    return new plainroot_render_text_context{std::move(font)};
   } catch (...) { return nullptr; }
 }
 
-lattice_render_text_context *lattice_render_text_context_create_v2(
-    const lattice_render_text_context_options_v2 *options) {
+plainroot_render_text_context *plainroot_render_text_context_create_v2(
+    const plainroot_render_text_context_options_v2 *options) {
   if (!options || options->struct_size != sizeof(*options)) return nullptr;
   try {
     auto font = create_font(options->font_data, options->font_data_size,
                             options->face_index, options->variations,
                             options->variation_count);
     if (!font) return nullptr;
-    return new lattice_render_text_context{std::move(font)};
+    return new plainroot_render_text_context{std::move(font)};
   } catch (...) { return nullptr; }
 }
 
-void lattice_render_text_context_destroy(lattice_render_text_context *context) {
+void plainroot_render_text_context_destroy(plainroot_render_text_context *context) {
   delete context;
 }
 

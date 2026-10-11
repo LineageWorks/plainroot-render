@@ -1,4 +1,4 @@
-#include <lattice/render/render.h>
+#include <plainroot/render/render.h>
 
 #include <algorithm>
 #include <array>
@@ -6,10 +6,10 @@
 namespace {
 
 bool emits_polygon(const double* points, uint32_t count) {
-  lattice_render_command_v2 command{};
+  plainroot_render_command_v2 command{};
   command.struct_size = sizeof(command);
   command.base.struct_size = sizeof(command.base);
-  command.base.type = LATTICE_RENDER_COMMAND_CONVEX_POLYGON;
+  command.base.type = PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON;
   command.base.x = 0.0F;
   command.base.y = 0.0F;
   command.base.width = 100.0F;
@@ -18,11 +18,11 @@ bool emits_polygon(const double* points, uint32_t count) {
   command.base.spectrum = points;
   command.base.spectrum_count = count * 2;
   for (float& component : command.base.color) component = 1.0F;
-  return lattice_render_command_v2_validate(&command) != 0;
+  return plainroot_render_command_v2_validate(&command) != 0;
 }
 
-lattice_render_command_v1 basic_command(uint32_t type) {
-  lattice_render_command_v1 command{};
+plainroot_render_command_v1 basic_command(uint32_t type) {
+  plainroot_render_command_v1 command{};
   command.struct_size = sizeof(command);
   command.type = type;
   command.width = 40.0F;
@@ -35,7 +35,7 @@ lattice_render_command_v1 basic_command(uint32_t type) {
 bool emits_gradient(uint32_t type, uint32_t kind, const float points[4]) {
   const double stops[] = {0.0, 1.0, 0.0, 0.0, 1.0,
                           1.0, 0.0, 0.0, 1.0, 1.0};
-  lattice_render_command_v2 command{};
+  plainroot_render_command_v2 command{};
   command.struct_size = sizeof(command);
   command.base = basic_command(type);
   command.base.bar_channel = kind;
@@ -43,41 +43,41 @@ bool emits_gradient(uint32_t type, uint32_t kind, const float points[4]) {
   command.base.spectrum = stops;
   command.base.spectrum_count = 10;
   std::copy(points, points + 4, command.uv);
-  return lattice_render_command_v2_validate(&command) != 0;
+  return plainroot_render_command_v2_validate(&command) != 0;
 }
 
 }  // namespace
 
 int main() {
-  for (const auto type : {LATTICE_RENDER_COMMAND_CLEAR_COLOR,
-                          LATTICE_RENDER_COMMAND_RECTANGLE,
-                          LATTICE_RENDER_COMMAND_ELLIPSE,
-                          LATTICE_RENDER_COMMAND_TEXT}) {
+  for (const auto type : {PLAINROOT_RENDER_COMMAND_CLEAR_COLOR,
+                          PLAINROOT_RENDER_COMMAND_RECTANGLE,
+                          PLAINROOT_RENDER_COMMAND_ELLIPSE,
+                          PLAINROOT_RENDER_COMMAND_TEXT}) {
     auto command = basic_command(type);
     command.text = "shape";
-    if (!lattice_render_command_validate_v1(&command)) return 8;
+    if (!plainroot_render_command_validate_v1(&command)) return 8;
   }
   const double levels[] = {0.0, 0.5, 1.0};
-  auto bars = basic_command(LATTICE_RENDER_COMMAND_SPECTRUM_BARS);
+  auto bars = basic_command(PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS);
   bars.bar_count = 3;
   bars.spectrum = levels;
   bars.spectrum_count = 3;
-  if (!lattice_render_command_validate_v1(&bars)) return 9;
+  if (!plainroot_render_command_validate_v1(&bars)) return 9;
   bars.spectrum_count = 2;
-  if (lattice_render_command_validate_v1(&bars)) return 10;
-  auto rectangle = basic_command(LATTICE_RENDER_COMMAND_RECTANGLE);
+  if (plainroot_render_command_validate_v1(&bars)) return 10;
+  auto rectangle = basic_command(PLAINROOT_RENDER_COMMAND_RECTANGLE);
   rectangle.width = 0.0F;
-  if (lattice_render_command_validate_v1(&rectangle)) return 11;
+  if (plainroot_render_command_validate_v1(&rectangle)) return 11;
 
   const float linear_points[] = {0.0F, 0.0F, 1.0F, 1.0F};
   const float radial_points[] = {0.5F, 0.5F, 1.0F, 0.5F};
-  if (!emits_gradient(LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,
+  if (!emits_gradient(PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,
                       linear_points) ||
-      !emits_gradient(LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE, 2,
+      !emits_gradient(PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE, 2,
                       radial_points))
     return 12;
   const float degenerate_gradient[] = {0.5F, 0.5F, 0.5F, 0.5F};
-  if (emits_gradient(LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,
+  if (emits_gradient(PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,
                      degenerate_gradient))
     return 13;
 
@@ -97,29 +97,29 @@ int main() {
   if (emits_polygon(out_of_bounds.data(), 4)) return 5;
 
   double copy_points[] = {10, 10, 90, 10, 90, 90, 10, 90};
-  lattice_render_command_v2 command{};
+  plainroot_render_command_v2 command{};
   command.struct_size = sizeof(command);
   command.base.struct_size = sizeof(command.base);
-  command.base.type = LATTICE_RENDER_COMMAND_CONVEX_POLYGON;
+  command.base.type = PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON;
   command.base.width = 100.0F;
   command.base.height = 100.0F;
   command.base.bar_count = 4;
   command.base.spectrum = copy_points;
   command.base.spectrum_count = 8;
   for (float& component : command.base.color) component = 1.0F;
-  auto* list = lattice_render_command_list_v2_create();
-  if (list == nullptr || !lattice_render_command_list_v2_emit(list, &command)) {
-    lattice_render_command_list_v2_destroy(list);
+  auto* list = plainroot_render_command_list_v2_create();
+  if (list == nullptr || !plainroot_render_command_list_v2_emit(list, &command)) {
+    plainroot_render_command_list_v2_destroy(list);
     return 6;
   }
   copy_points[0] = 77.0;
-  lattice_render_command_v2 copied{};
+  plainroot_render_command_v2 copied{};
   copied.struct_size = sizeof(copied);
   copied.base.struct_size = sizeof(copied.base);
   const bool copied_payload =
-      lattice_render_command_list_v2_get(list, 0, &copied) != 0 &&
+      plainroot_render_command_list_v2_get(list, 0, &copied) != 0 &&
       copied.base.spectrum != nullptr && copied.base.spectrum[0] == 10.0;
-  lattice_render_command_list_v2_destroy(list);
+  plainroot_render_command_list_v2_destroy(list);
   if (!copied_payload) return 7;
   return 0;
 }
