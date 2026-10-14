@@ -313,10 +313,6 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
       while (end < codepoints.size() &&
              FRIBIDI_LEVEL_IS_RTL(levels[end]) == rtl)
         ++end;
-      FriBidiStrIndex visual_first = logical_to_visual[first];
-      for (size_t index = first + 1; index < end; ++index)
-        visual_first = std::min(visual_first, logical_to_visual[index]);
-
       std::vector<uint32_t> scripts(end - first, 0);
       uint32_t last_strong = 0;
       for (size_t index = first; index < end; ++index) {
