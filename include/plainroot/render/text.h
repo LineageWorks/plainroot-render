@@ -22,9 +22,10 @@ typedef enum plainroot_render_text_direction_v1 {
   PLAINROOT_RENDER_TEXT_RTL = 2,
 } plainroot_render_text_direction_v1;
 
-/* An immutable single-font context. Font bytes are copied on creation.
- * face_index selects a face of an OpenType collection, not a variable-font
- * named instance. Version 1 uses the font's default variation coordinates. */
+/* V1/V2 are immutable single-font contexts. V3 accepts an ordered set of
+ * faces. Font bytes are copied on creation. face_index selects a face of an
+ * OpenType collection, not a variable-font named instance. Version 1 uses the
+ * font's default variation coordinates. */
 typedef struct plainroot_render_text_context_options_v1 {
   uint32_t struct_size;
   const void *font_data;
@@ -50,10 +51,28 @@ typedef struct plainroot_render_text_context_options_v2 {
   size_t variation_count;
 } plainroot_render_text_context_options_v2;
 
-/* One horizontal, single-font UTF-8 run. Direction changes within the run are
- * resolved with the Unicode Bidirectional Algorithm; the caller resolves
- * font fallback, line breaking, tabs, and wrapping. Invalid UTF-8, control
- * characters, and line separators are rejected. Empty runs are valid.
+/* One ordered face in a fallback set. The renderer copies bytes and
+ * variations; face zero is preferred, later faces are fallback candidates. */
+typedef struct plainroot_render_text_font_source_v1 {
+  uint32_t struct_size;
+  const void *font_data;
+  size_t font_data_size;
+  uint32_t face_index;
+  const plainroot_render_text_variation_v1 *variations;
+  size_t variation_count;
+} plainroot_render_text_font_source_v1;
+
+typedef struct plainroot_render_text_context_options_v3 {
+  uint32_t struct_size;
+  const plainroot_render_text_font_source_v1 *fonts;
+  size_t font_count;
+} plainroot_render_text_context_options_v3;
+
+/* One horizontal UTF-8 run. Direction changes within the run are resolved
+ * with the Unicode Bidirectional Algorithm. A V3 context selects an ordered
+ * fallback face per script run; the caller handles line breaking, tabs, and
+ * wrapping. Invalid UTF-8, control characters, and line separators are
+ * rejected. Empty runs are valid.
  * script_tag is an ISO 15924 tag packed most-significant byte first (e.g.
  * 'Latn' = 0x4c61746e), or zero to infer; language is a BCP 47 tag or NULL.
  * All distances use logical units; there is no output scale or pixel hinting.
@@ -186,6 +205,9 @@ plainroot_render_text_context_create_v1(
 PLAINROOT_RENDER_API plainroot_render_text_context *
 plainroot_render_text_context_create_v2(
     const plainroot_render_text_context_options_v2 *options);
+PLAINROOT_RENDER_API plainroot_render_text_context *
+plainroot_render_text_context_create_v3(
+    const plainroot_render_text_context_options_v3 *options);
 PLAINROOT_RENDER_API void plainroot_render_text_context_destroy(
     plainroot_render_text_context *context);
 PLAINROOT_RENDER_API plainroot_render_text_layout *
@@ -206,6 +228,11 @@ PLAINROOT_RENDER_API size_t plainroot_render_text_layout_glyph_count(
 PLAINROOT_RENDER_API int plainroot_render_text_layout_glyph_v1(
     const plainroot_render_text_layout *layout, size_t index,
     plainroot_render_text_glyph_v1 *glyph);
+/* Returns the copied font used for this glyph. The returned bytes and
+ * variations are borrowed from the immutable layout. */
+PLAINROOT_RENDER_API int plainroot_render_text_layout_glyph_font_v2(
+    const plainroot_render_text_layout *layout, size_t index,
+    plainroot_render_text_font_v2 *font);
 PLAINROOT_RENDER_API int plainroot_render_text_layout_font_v1(
     const plainroot_render_text_layout *layout,
     plainroot_render_text_font_v1 *font);

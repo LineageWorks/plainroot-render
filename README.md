@@ -103,16 +103,18 @@ renderers apply output scale when rasterizing. Rasterized ink may differ from
 these unhinted bounds because of pixel rounding and hinting. Line advance is
 `ascent + descent + line_gap`; ink bounds remain separate from advance bounds.
 
-Version 1 handles one horizontal run in one font and one script, with the
-font's default variation coordinates and shaping features. The v2 context can
-select variable-axis coordinates but does not yet expose per-run OpenType
-shaping-feature overrides. Invalid UTF-8,
+Version 1 contexts contain one font; V2 adds variable-axis coordinates. V3
+contexts accept an ordered set of font faces. Layout selects the first face
+with nominal glyph coverage for each script run, falling back to the first face
+when none covers the run. This makes fallback deterministic for a given font
+set while leaving font discovery to consumers such as `plainroot-toolkit`.
+Per-run OpenType shaping-feature overrides are not exposed. Invalid UTF-8,
 control characters, and line separators are rejected. Missing characters use
 glyph zero, and empty runs are supported. `plainroot-ui` owns paragraph bidi
-resolution, fallback selection, line breaking, wrapping, alignment, and caret
-navigation. Byte clusters describe shaping associations and are not a complete
-caret or hit-testing interface. Immutable contexts/layouts can be used from
-multiple threads; destruction must not race access to the same reference.
+resolution, line breaking, wrapping, alignment, and caret navigation. Byte
+clusters describe shaping associations and are not a complete caret or
+hit-testing interface. Immutable contexts/layouts can be used from multiple
+threads; destruction must not race access to the same reference.
 
 ## License
 

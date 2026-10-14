@@ -22,14 +22,16 @@ struct plainroot_render_text_font_data {
 };
 
 struct plainroot_render_text_context {
-  std::shared_ptr<const plainroot_render_text_font_data> font;
+  std::vector<std::shared_ptr<const plainroot_render_text_font_data>> fonts;
 };
 
 struct plainroot_render_text_layout {
   mutable std::atomic<size_t> references{1};
   std::shared_ptr<const plainroot_render_text_font_data> font;
+  std::vector<std::shared_ptr<const plainroot_render_text_font_data>> fonts;
   std::string text;
   std::vector<plainroot_render_text_glyph_v1> glyphs;
+  std::vector<size_t> glyph_font_indices;
   plainroot_render_text_metrics_v1 metrics{};
 };
 

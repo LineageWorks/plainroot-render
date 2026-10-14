@@ -90,7 +90,9 @@ plainroot_render_text_context *plainroot_render_text_context_create_v1(
     auto font = create_font(options->font_data, options->font_data_size,
                             options->face_index, nullptr, 0);
     if (!font) return nullptr;
-    return new plainroot_render_text_context{std::move(font)};
+    auto context = std::make_unique<plainroot_render_text_context>();
+    context->fonts.push_back(std::move(font));
+    return context.release();
   } catch (...) { return nullptr; }
 }
 
@@ -102,7 +104,31 @@ plainroot_render_text_context *plainroot_render_text_context_create_v2(
                             options->face_index, options->variations,
                             options->variation_count);
     if (!font) return nullptr;
-    return new plainroot_render_text_context{std::move(font)};
+    auto context = std::make_unique<plainroot_render_text_context>();
+    context->fonts.push_back(std::move(font));
+    return context.release();
+  } catch (...) { return nullptr; }
+}
+
+plainroot_render_text_context *plainroot_render_text_context_create_v3(
+    const plainroot_render_text_context_options_v3 *options) {
+  if (!options || options->struct_size != sizeof(*options) ||
+      options->fonts == nullptr || options->font_count == 0 ||
+      options->font_count > 64)
+    return nullptr;
+  try {
+    auto context = std::make_unique<plainroot_render_text_context>();
+    context->fonts.reserve(options->font_count);
+    for (size_t index = 0; index < options->font_count; ++index) {
+      const auto& source = options->fonts[index];
+      if (source.struct_size != sizeof(source)) return nullptr;
+      auto font = create_font(source.font_data, source.font_data_size,
+                              source.face_index, source.variations,
+                              source.variation_count);
+      if (!font) return nullptr;
+      context->fonts.push_back(std::move(font));
+    }
+    return context.release();
   } catch (...) { return nullptr; }
 }
 

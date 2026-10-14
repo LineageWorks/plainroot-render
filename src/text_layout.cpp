@@ -17,6 +17,45 @@ namespace {
 using HbFont = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
 using HbBuffer = std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>;
 
+bool ignorable_for_font_coverage(uint32_t value) {
+  return value == 0x00ad || value == 0x034f || value == 0x061c ||
+         value == 0x115f || value == 0x1160 || value == 0x17b4 ||
+         value == 0x17b5 || value == 0x180e ||
+         (value >= 0x200b && value <= 0x200f) ||
+         (value >= 0x202a && value <= 0x202e) ||
+         (value >= 0x2060 && value <= 0x206f) || value == 0x3164 ||
+         value == 0xfeff || (value >= 0xfe00 && value <= 0xfe0f) ||
+         value == 0xffa0 || (value >= 0xfff0 && value <= 0xfff8) ||
+         (value >= 0x1bca0 && value <= 0x1bca3) ||
+         (value >= 0x1d173 && value <= 0x1d17a) ||
+         (value >= 0xe0000 && value <= 0xe0fff);
+}
+
+bool font_covers(const plainroot_render_text_font_data& font,
+                 const std::vector<FriBidiChar>& text, size_t begin,
+                 size_t end) {
+  HbFont hb_font(hb_font_create(font.face), hb_font_destroy);
+  if (hb_font.get() == hb_font_get_empty()) return false;
+  hb_ot_font_set_funcs(hb_font.get());
+  for (size_t index = begin; index < end; ++index) {
+    const auto codepoint = static_cast<uint32_t>(text[index]);
+    if (ignorable_for_font_coverage(codepoint)) continue;
+    hb_codepoint_t glyph = 0;
+    if (!hb_font_get_nominal_glyph(hb_font.get(), codepoint, &glyph) ||
+        glyph == 0)
+      return false;
+  }
+  return true;
+}
+
+size_t fallback_font_for(const plainroot_render_text_context* context,
+                         const std::vector<FriBidiChar>& text, size_t begin,
+                         size_t end) {
+  for (size_t index = 0; index < context->fonts.size(); ++index)
+    if (font_covers(*context->fonts[index], text, begin, end)) return index;
+  return 0;
+}
+
 /* Validate before handing text to HB, which otherwise replaces invalid UTF-8. */
 bool valid_run(const char* text, uint32_t length) {
   if (!text) return length == 0;
@@ -60,9 +99,9 @@ bool valid_run(const char* text, uint32_t length) {
 extern "C" {
 
 static plainroot_render_text_layout* create_shaped_layout(
-    const plainroot_render_text_context* context,
+    const std::shared_ptr<const plainroot_render_text_font_data>& selected_font,
     const plainroot_render_text_layout_options_v1* options) {
-  if (context == nullptr || options == nullptr ||
+  if (selected_font == nullptr || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
           static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
@@ -75,7 +114,8 @@ static plainroot_render_text_layout* create_shaped_layout(
 
   try {
     auto layout = std::make_unique<plainroot_render_text_layout>();
-    layout->font = context->font;
+    layout->font = selected_font;
+    layout->fonts.push_back(layout->font);
     if (options->utf8_length != 0)
       layout->text.assign(options->utf8, options->utf8_length);
 
@@ -154,6 +194,7 @@ static plainroot_render_text_layout* create_shaped_layout(
       glyph.advance_y = static_cast<float>(
           -static_cast<double>(positions[i].y_advance) * scale);
       layout->glyphs.push_back(glyph);
+      layout->glyph_font_indices.push_back(0);
 
       hb_glyph_extents_t ink{};
       if (hb_font_get_glyph_extents(font.get(), glyph.glyph_id, &ink) &&
@@ -200,7 +241,7 @@ static plainroot_render_text_layout* create_shaped_layout(
 plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
     const plainroot_render_text_context* context,
     const plainroot_render_text_layout_options_v1* options) {
-  if (context == nullptr || options == nullptr ||
+  if (context == nullptr || context->fonts.empty() || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
           static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
@@ -212,7 +253,7 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
     return nullptr;
 
   if (options->utf8_length == 0)
-    return create_shaped_layout(context, options);
+    return create_shaped_layout(context->fonts.front(), options);
 
   try {
     struct Codepoint {
@@ -226,6 +267,7 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
       FriBidiStrIndex visual_first;
       bool rtl;
       uint32_t script_tag;
+      size_t font_index;
     };
 
     std::vector<Codepoint> codepoints;
@@ -275,20 +317,47 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
       for (size_t index = first + 1; index < end; ++index)
         visual_first = std::min(visual_first, logical_to_visual[index]);
 
-      uint32_t script_tag = options->script_tag;
-      if (script_tag != 0) {
-        const auto requested = hb_script_from_iso15924_tag(script_tag);
-        for (size_t index = first; index < end; ++index) {
-          const auto script = hb_unicode_script(
-              hb_unicode_funcs_get_default(), codepoints[index].value);
-          if (script != HB_SCRIPT_COMMON && script != HB_SCRIPT_INHERITED &&
-              script != HB_SCRIPT_UNKNOWN && script != requested) {
-            script_tag = 0;
+      std::vector<uint32_t> scripts(end - first, 0);
+      uint32_t last_strong = 0;
+      for (size_t index = first; index < end; ++index) {
+        const auto script = hb_unicode_script(
+            hb_unicode_funcs_get_default(), codepoints[index].value);
+        if (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED ||
+            script == HB_SCRIPT_UNKNOWN)
+          continue;
+        const auto tag = hb_script_to_iso15924_tag(script);
+        scripts[index - first] = tag;
+        last_strong = tag;
+      }
+      for (size_t index = first; index < end; ++index) {
+        if (scripts[index - first] != 0) continue;
+        uint32_t inherited = last_strong;
+        for (size_t previous = index; previous > first; --previous) {
+          if (scripts[previous - first - 1] != 0) {
+            inherited = scripts[previous - first - 1];
             break;
           }
         }
+        if (inherited == 0) inherited = options->script_tag;
+        scripts[index - first] = inherited;
       }
-      runs.push_back({first, end, visual_first, rtl, script_tag});
+      for (size_t segment_first = first; segment_first < end;) {
+        const uint32_t script_tag = scripts[segment_first - first];
+        size_t segment_end = segment_first + 1;
+        while (segment_end < end &&
+               scripts[segment_end - first] == script_tag)
+          ++segment_end;
+        FriBidiStrIndex segment_visual_first =
+            logical_to_visual[segment_first];
+        for (size_t index = segment_first + 1; index < segment_end; ++index)
+          segment_visual_first = std::min(segment_visual_first,
+                                          logical_to_visual[index]);
+        const auto font_index = fallback_font_for(
+            context, logical, segment_first, segment_end);
+        runs.push_back({segment_first, segment_end, segment_visual_first, rtl,
+                        script_tag, font_index});
+        segment_first = segment_end;
+      }
       first = end;
     }
     std::sort(runs.begin(), runs.end(), [](const auto& left, const auto& right) {
@@ -297,10 +366,12 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
 
     if (runs.size() == 1 && !runs.front().rtl &&
         options->direction == PLAINROOT_RENDER_TEXT_LTR)
-      return create_shaped_layout(context, options);
+      return create_shaped_layout(context->fonts[runs.front().font_index],
+                                  options);
 
     auto layout = std::make_unique<plainroot_render_text_layout>();
-    layout->font = context->font;
+    layout->font = context->fonts.front();
+    layout->fonts = context->fonts;
     layout->text.assign(options->utf8, options->utf8_length);
     layout->metrics.struct_size = sizeof(layout->metrics);
     layout->metrics.font_size = options->font_size;
@@ -326,7 +397,8 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
       run_options.script_tag = run.script_tag;
       std::unique_ptr<plainroot_render_text_layout, decltype(
           &plainroot_render_text_layout_destroy)> shaped(
-              create_shaped_layout(context, &run_options),
+              create_shaped_layout(context->fonts[run.font_index],
+                                   &run_options),
               plainroot_render_text_layout_destroy);
       if (shaped == nullptr) return nullptr;
 
@@ -340,6 +412,7 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
         glyph.cluster += static_cast<uint32_t>(byte_start);
         glyph.x += run_shift;
         layout->glyphs.push_back(glyph);
+        layout->glyph_font_indices.push_back(run.font_index);
       }
       if (shaped->metrics.ink_width > 0.0F &&
           shaped->metrics.ink_height > 0.0F) {
@@ -415,6 +488,21 @@ int plainroot_render_text_layout_glyph_v1(
       glyph->struct_size != sizeof(*glyph) || index >= layout->glyphs.size())
     return 0;
   *glyph = layout->glyphs[index];
+  return 1;
+}
+
+int plainroot_render_text_layout_glyph_font_v2(
+    const plainroot_render_text_layout* layout, size_t index,
+    plainroot_render_text_font_v2* font) {
+  if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font) ||
+      index >= layout->glyph_font_indices.size())
+    return 0;
+  const size_t font_index = layout->glyph_font_indices[index];
+  if (font_index >= layout->fonts.size()) return 0;
+  const auto& source = layout->fonts[font_index];
+  *font = {sizeof(*font), source->id, source->bytes.data(),
+           source->bytes.size(), source->face_index,
+           source->variations.data(), source->variations.size()};
   return 1;
 }
 
