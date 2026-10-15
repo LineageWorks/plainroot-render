@@ -61,6 +61,12 @@ vertices in clockwise or counterclockwise order. The command validator checks
 that the points lie within the bounds and form a non-degenerate convex polygon;
 the command list copies the vertex data.
 
+The v2 list supports stroked circular arcs with
+`PLAINROOT_RENDER_COMMAND_ARC`. Set square circle bounds in `base.x/y/width/height`,
+the stroke width in `base.corner_radius`, the start turn in `uv[0]`, and the
+clockwise sweep in turns in `uv[1]`. Turns start at the rightmost point; `0.75`
+starts at the top. A sweep of zero draws no arc, and one draws a full ring.
+
 The v1 command list remains frozen and does not accept image or layout command
 types. Consumers should pair v2 commands with a renderer that advertises and
 implements those command types; image IDs are scoped to the creating renderer.

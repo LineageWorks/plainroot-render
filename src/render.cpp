@@ -207,6 +207,31 @@ bool valid_command_v2(const plainroot_render_command_v2& command) {
   if (command.base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON)
     return command.image_id == 0 && command.layout == nullptr &&
            valid_convex_polygon(command.base);
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_ARC) {
+    const auto& base = command.base;
+    const float diameter = std::min(base.width, base.height);
+    return command.image_id == 0 && command.layout == nullptr &&
+           finite_rect(base.x, base.y, base.width, base.height) &&
+           std::isfinite(base.x + base.width) &&
+           std::isfinite(base.y + base.height) &&
+           std::abs(base.width - base.height) <=
+               std::max(1.0F, diameter) * 1.0e-4F &&
+           std::isfinite(base.corner_radius) && base.corner_radius > 0.0F &&
+           base.corner_radius <= diameter * 0.5F &&
+           std::isfinite(command.uv[0]) && command.uv[0] >= 0.0F &&
+           command.uv[0] < 1.0F && std::isfinite(command.uv[1]) &&
+           command.uv[1] >= 0.0F && command.uv[1] <= 1.0F &&
+           std::all_of(std::begin(command.uv), std::end(command.uv),
+                       [](float value) { return std::isfinite(value); }) &&
+           (base.has_clip == 0 ||
+            finite_rect(base.clip_x, base.clip_y, base.clip_width,
+                        base.clip_height)) &&
+           std::all_of(std::begin(base.color), std::end(base.color),
+                       [](float value) {
+                         return std::isfinite(value) && value >= 0.0F &&
+                                value <= 1.0F;
+                       });
+  }
   if (command.base.type == PLAINROOT_RENDER_COMMAND_IMAGE) {
     if (command.image_id == 0 || command.layout != nullptr ||
         !finite_rect(command.base.x, command.base.y, command.base.width,

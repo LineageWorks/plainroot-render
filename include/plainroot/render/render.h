@@ -41,6 +41,7 @@ typedef enum plainroot_render_command_type_v2 {
   PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE = 8,
   PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE = 9,
   PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON = 10,
+  PLAINROOT_RENDER_COMMAND_ARC = 11,
 } plainroot_render_command_type_v2;
 
 /* Input strings and spectrum arrays are copied by emit(). */
@@ -81,8 +82,11 @@ typedef struct plainroot_render_command_v1 {
  * [offset, red, green, blue, alpha]. CONVEX_POLYGON uses base.x/y/width/height
  * as bounds and spectrum as absolute logical point pairs [x, y], with
  * bar_count points (3..64). Points must describe a non-degenerate convex
- * polygon in clockwise or counterclockwise order. The emit function copies
- * spectrum data for all extended commands that use it. */
+ * polygon in clockwise or counterclockwise order. ARC uses base.x/y/width/height
+ * as square circle bounds, base.corner_radius as stroke width, uv[0] as the
+ * start turn, and uv[1] as the clockwise sweep in turns. Turns begin at the
+ * rightmost point; 0.75 starts at the top. The sweep is in [0, 1]. The emit
+ * function copies spectrum data for all extended commands that use it. */
 typedef struct plainroot_render_command_v2 {
   uint32_t struct_size;
   plainroot_render_command_v1 base;
