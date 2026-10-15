@@ -42,6 +42,7 @@ typedef enum plainroot_render_command_type_v2 {
   PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE = 9,
   PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON = 10,
   PLAINROOT_RENDER_COMMAND_ARC = 11,
+  PLAINROOT_RENDER_COMMAND_WAVY_LINE = 12,
 } plainroot_render_command_type_v2;
 
 /* Input strings and spectrum arrays are copied by emit(). */
@@ -85,8 +86,14 @@ typedef struct plainroot_render_command_v1 {
  * polygon in clockwise or counterclockwise order. ARC uses base.x/y/width/height
  * as square circle bounds, base.corner_radius as stroke width, uv[0] as the
  * start turn, and uv[1] as the clockwise sweep in turns. Turns begin at the
- * rightmost point; 0.75 starts at the top. The sweep is in [0, 1]. The emit
- * function copies spectrum data for all extended commands that use it. */
+ * rightmost point; 0.75 starts at the top. The sweep is in [0, 1]. An optional
+ * radial wave uses base.bar_gap as a target wavelength, uv[2] as amplitude,
+ * and uv[3] as phase in turns; the renderer chooses a whole number of cycles
+ * around the ring, and a zero wavelength keeps the arc smooth. WAVY_LINE uses
+ * base.x/y/width/height as bounds, base.corner_radius as stroke width,
+ * base.bar_gap as wavelength, uv[0] as amplitude, uv[1] as phase in turns,
+ * uv[2] as the start fraction, and uv[3] as the drawn length fraction. The
+ * emit function copies spectrum data for all extended commands that use it. */
 typedef struct plainroot_render_command_v2 {
   uint32_t struct_size;
   plainroot_render_command_v1 base;

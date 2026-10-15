@@ -1,7 +1,7 @@
 project(
   'plainroot-render',
   'cpp',
-  version: '0.5.0',
+  version: '0.6.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',

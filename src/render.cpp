@@ -218,11 +218,44 @@ bool valid_command_v2(const plainroot_render_command_v2& command) {
                std::max(1.0F, diameter) * 1.0e-4F &&
            std::isfinite(base.corner_radius) && base.corner_radius > 0.0F &&
            base.corner_radius <= diameter * 0.5F &&
+           std::isfinite(base.bar_gap) && base.bar_gap >= 0.0F &&
            std::isfinite(command.uv[0]) && command.uv[0] >= 0.0F &&
            command.uv[0] < 1.0F && std::isfinite(command.uv[1]) &&
            command.uv[1] >= 0.0F && command.uv[1] <= 1.0F &&
            std::all_of(std::begin(command.uv), std::end(command.uv),
                        [](float value) { return std::isfinite(value); }) &&
+           ((command.uv[2] == 0.0F && base.bar_gap == 0.0F) ||
+            (command.uv[2] > 0.0F && base.bar_gap > 0.0F &&
+             command.uv[2] * 4.0F + base.corner_radius * 2.0F <
+                 diameter)) &&
+           command.uv[3] >= 0.0F && command.uv[3] < 1.0F &&
+           (base.has_clip == 0 ||
+            finite_rect(base.clip_x, base.clip_y, base.clip_width,
+                        base.clip_height)) &&
+           std::all_of(std::begin(base.color), std::end(base.color),
+                       [](float value) {
+                         return std::isfinite(value) && value >= 0.0F &&
+                                value <= 1.0F;
+                       });
+  }
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_WAVY_LINE) {
+    const auto& base = command.base;
+    return command.image_id == 0 && command.layout == nullptr &&
+           finite_rect(base.x, base.y, base.width, base.height) &&
+           std::isfinite(base.x + base.width) &&
+           std::isfinite(base.y + base.height) &&
+           std::isfinite(base.corner_radius) && base.corner_radius > 0.0F &&
+           base.corner_radius <= base.height &&
+           base.corner_radius < base.width &&
+           std::isfinite(base.bar_gap) && base.bar_gap > 0.0F &&
+           std::all_of(std::begin(command.uv), std::end(command.uv),
+                       [](float value) { return std::isfinite(value); }) &&
+           command.uv[0] > 0.0F &&
+           base.corner_radius + 2.0F * command.uv[0] <= base.height &&
+           command.uv[1] >= 0.0F && command.uv[1] < 1.0F &&
+           command.uv[2] >= 0.0F && command.uv[2] < 1.0F &&
+           command.uv[3] > 0.0F && command.uv[3] <= 1.0F &&
+           command.uv[2] + command.uv[3] <= 1.0F &&
            (base.has_clip == 0 ||
             finite_rect(base.clip_x, base.clip_y, base.clip_width,
                         base.clip_height)) &&

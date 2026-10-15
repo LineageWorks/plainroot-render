@@ -67,6 +67,15 @@ the stroke width in `base.corner_radius`, the start turn in `uv[0]`, and the
 clockwise sweep in turns in `uv[1]`. Turns start at the rightmost point; `0.75`
 starts at the top. A sweep of zero draws no arc, and one draws a full ring.
 
+Arcs can also have a radial wave: set `base.bar_gap` to its target wavelength,
+`uv[2]` to its amplitude, and `uv[3]` to its phase in turns. The renderer uses
+a whole number of cycles around the ring so the wave closes cleanly. A zero
+wavelength keeps the arc smooth. `PLAINROOT_RENDER_COMMAND_WAVY_LINE` draws a
+horizontal wave inside its bounds. Set its stroke width in
+`base.corner_radius`, its wavelength in `base.bar_gap`, the amplitude and phase
+in `uv[0]` and `uv[1]`, and the visible segment's start and length fractions in
+`uv[2]` and `uv[3]`.
+
 The v1 command list remains frozen and does not accept image or layout command
 types. Consumers should pair v2 commands with a renderer that advertises and
 implements those command types; image IDs are scoped to the creating renderer.
