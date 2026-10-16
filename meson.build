@@ -31,6 +31,7 @@ render_library = library(
 )
 
 install_headers('include/plainroot/render/render.h',
+  'include/plainroot/render/commands.hpp',
   'include/plainroot/render/text.h',
   subdir: 'plainroot/render')
 

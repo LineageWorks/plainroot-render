@@ -1,4 +1,5 @@
 #include <plainroot/render/render.h>
+#include <plainroot/render/commands.hpp>
 
 #include <algorithm>
 #include <array>
@@ -68,6 +69,26 @@ int main() {
   auto rectangle = basic_command(PLAINROOT_RENDER_COMMAND_RECTANGLE);
   rectangle.width = 0.0F;
   if (plainroot_render_command_validate_v1(&rectangle)) return 11;
+
+  auto common = basic_command(PLAINROOT_RENDER_COMMAND_RECTANGLE);
+  common.x = 2.0F;
+  common.y = 3.0F;
+  common.width = 80.0F;
+  common.height = 80.0F;
+  const auto arc = plainroot::render::make_arc(
+      common, {.start_turn = 0.25F, .sweep_turn = 0.5F,
+               .stroke_width = 4.0F});
+  const auto wavy = plainroot::render::make_wavy_line(
+      common, {.stroke_width = 3.0F, .wave_amplitude = 2.0F,
+               .wave_length = 12.0F, .wave_phase = 0.2F,
+               .start_fraction = 0.1F, .extent_fraction = 0.8F});
+  if (!plainroot_render_command_v2_validate(&arc) ||
+      arc.base.corner_radius != 4.0F || arc.uv[0] != 0.25F ||
+      arc.uv[1] != 0.5F ||
+      !plainroot_render_command_v2_validate(&wavy) ||
+      wavy.base.corner_radius != 3.0F || wavy.uv[0] != 2.0F ||
+      wavy.uv[1] != 0.2F || wavy.uv[2] != 0.1F || wavy.uv[3] != 0.8F)
+    return 14;
 
   const float linear_points[] = {0.0F, 0.0F, 1.0F, 1.0F};
   const float radial_points[] = {0.5F, 0.5F, 1.0F, 0.5F};
