@@ -108,6 +108,32 @@ int main() {
       typed_gradient.uv[2] != 1.0F)
     return 15;
 
+  auto equal_left = basic_command(PLAINROOT_RENDER_COMMAND_TEXT);
+  auto equal_right = equal_left;
+  equal_left.text = "label";
+  equal_right.text = "label";
+  if (!plainroot_render_command_v1_equal(&equal_left, &equal_right))
+    return 18;
+  equal_right.text = "different";
+  if (plainroot_render_command_v1_equal(&equal_left, &equal_right)) return 19;
+  auto equal_v2_left = arc;
+  auto equal_v2_right = arc;
+  if (!plainroot_render_command_v2_equal(&equal_v2_left, &equal_v2_right))
+    return 20;
+  equal_v2_right.uv[0] += 0.1F;
+  if (plainroot_render_command_v2_equal(&equal_v2_left, &equal_v2_right))
+    return 21;
+  plainroot_render_limits_v1 limits{};
+  limits.struct_size = sizeof(limits);
+  if (!plainroot_render_limits_v1_get(&limits) ||
+      limits.max_text_bytes != 4096 || limits.max_gradient_stops != 4 ||
+      limits.max_convex_polygon_points != 64 ||
+      limits.max_polyline_points != 4096 ||
+      limits.max_spectrum_bars != UINT32_MAX ||
+      limits.max_spectrum_values != UINT32_MAX ||
+      limits.max_font_size != 512.0F)
+    return 22;
+
   const std::array<plainroot::render::Point, 4> typed_polygon{{
       {10.0, 10.0}, {90.0, 10.0}, {90.0, 90.0}, {10.0, 90.0}}};
   auto point_common = common;
@@ -133,6 +159,15 @@ int main() {
       typed_polyline_command.base.corner_radius != 2.0F ||
       typed_points.size() != 12 || typed_points[9] != 1.0)
     return 17;
+  equal_v2_left = typed_polyline_command;
+  equal_v2_right = typed_polyline_command;
+  auto other_packed_points = typed_points;
+  equal_v2_right.base.spectrum = other_packed_points.data();
+  if (!plainroot_render_command_v2_equal(&equal_v2_left, &equal_v2_right))
+    return 23;
+  other_packed_points.back() = 0.5;
+  if (plainroot_render_command_v2_equal(&equal_v2_left, &equal_v2_right))
+    return 24;
 
   const float linear_points[] = {0.0F, 0.0F, 1.0F, 1.0F};
   const float radial_points[] = {0.5F, 0.5F, 1.0F, 0.5F};

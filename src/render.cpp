@@ -6,6 +6,7 @@
 #include <iterator>
 #include <new>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -105,6 +106,29 @@ bool valid_text(const char *text) {
   size_t length = 0;
   while (length <= 4096 && text[length] != '\0') ++length;
   return length <= 4096;
+}
+
+bool equal_command_v1(const plainroot_render_command_v1& left,
+                      const plainroot_render_command_v1& right) {
+  const std::string_view left_text = left.text != nullptr ? left.text : "";
+  const std::string_view right_text = right.text != nullptr ? right.text : "";
+  if (left.type != right.type || left.target_id != right.target_id ||
+      left.user_tag != right.user_tag ||
+      !std::equal(std::begin(left.color), std::end(left.color),
+                  std::begin(right.color)) ||
+      left.x != right.x || left.y != right.y || left.width != right.width ||
+      left.height != right.height || left_text != right_text ||
+      left.font_size != right.font_size || left.has_clip != right.has_clip ||
+      left.clip_x != right.clip_x || left.clip_y != right.clip_y ||
+      left.clip_width != right.clip_width || left.clip_height != right.clip_height ||
+      left.bar_count != right.bar_count || left.bar_channel != right.bar_channel ||
+      left.bar_gap != right.bar_gap || left.corner_radius != right.corner_radius ||
+      left.spectrum_count != right.spectrum_count)
+    return false;
+  if (left.spectrum_count == 0) return true;
+  return left.spectrum != nullptr && right.spectrum != nullptr &&
+         std::equal(left.spectrum, left.spectrum + left.spectrum_count,
+                    right.spectrum);
 }
 
 bool valid_command(const plainroot_render_command_v1 &command) {
@@ -426,6 +450,30 @@ size_t plainroot_render_command_list_v2_count(
 }
 int plainroot_render_command_v2_validate(const plainroot_render_command_v2 *command) {
   return command && valid_command_v2(*command) ? 1 : 0;
+}
+int plainroot_render_command_v1_equal(
+    const plainroot_render_command_v1 *left,
+    const plainroot_render_command_v1 *right) {
+  return left != nullptr && right != nullptr && equal_command_v1(*left, *right)
+             ? 1
+             : 0;
+}
+int plainroot_render_command_v2_equal(
+    const plainroot_render_command_v2 *left,
+    const plainroot_render_command_v2 *right) {
+  if (left == nullptr || right == nullptr ||
+      !equal_command_v1(left->base, right->base) ||
+      left->image_id != right->image_id || left->layout != right->layout ||
+      !std::equal(std::begin(left->uv), std::end(left->uv),
+                  std::begin(right->uv)))
+    return 0;
+  return 1;
+}
+int plainroot_render_limits_v1_get(plainroot_render_limits_v1 *limits) {
+  if (limits == nullptr || limits->struct_size < sizeof(*limits)) return 0;
+  *limits = {sizeof(*limits), 4096, 4, 64, 4096,
+             UINT32_MAX, UINT32_MAX, 512.0F};
+  return 1;
 }
 int plainroot_render_command_list_v2_emit(plainroot_render_command_list_v2 *list,
                                        const plainroot_render_command_v2 *command) {

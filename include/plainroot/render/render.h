@@ -107,6 +107,19 @@ typedef struct plainroot_render_command_v2 {
   plainroot_render_text_layout *layout;
 } plainroot_render_command_v2;
 
+/* Shared validation maxima. Renderer/device-specific limits remain exposed by
+ * the selected graphics backend, if it provides a capability query. */
+typedef struct plainroot_render_limits_v1 {
+  uint32_t struct_size;
+  uint32_t max_text_bytes;
+  uint32_t max_gradient_stops;
+  uint32_t max_convex_polygon_points;
+  uint32_t max_polyline_points;
+  uint32_t max_spectrum_bars;
+  uint32_t max_spectrum_values;
+  float max_font_size;
+} plainroot_render_limits_v1;
+
 PLAINROOT_RENDER_API uint32_t plainroot_render_abi_version(void);
 PLAINROOT_RENDER_API int plainroot_render_command_validate_v1(
     const plainroot_render_command_v1 *command);
@@ -135,6 +148,14 @@ PLAINROOT_RENDER_API size_t plainroot_render_command_list_v2_count(
     const plainroot_render_command_list_v2 *list);
 PLAINROOT_RENDER_API int plainroot_render_command_v2_validate(
     const plainroot_render_command_v2 *command);
+PLAINROOT_RENDER_API int plainroot_render_command_v1_equal(
+    const plainroot_render_command_v1 *left,
+    const plainroot_render_command_v1 *right);
+PLAINROOT_RENDER_API int plainroot_render_command_v2_equal(
+    const plainroot_render_command_v2 *left,
+    const plainroot_render_command_v2 *right);
+PLAINROOT_RENDER_API int plainroot_render_limits_v1_get(
+    plainroot_render_limits_v1 *limits);
 PLAINROOT_RENDER_API int plainroot_render_command_list_v2_emit(
     plainroot_render_command_list_v2 *list,
     const plainroot_render_command_v2 *command);
