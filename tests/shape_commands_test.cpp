@@ -90,6 +90,24 @@ int main() {
       wavy.uv[1] != 0.2F || wavy.uv[2] != 0.1F || wavy.uv[3] != 0.8F)
     return 14;
 
+  const std::array<plainroot::render::GradientStop, 2> typed_stops{{
+      {.offset = 0.0, .color = {1.0F, 0.0F, 0.0F, 1.0F}},
+      {.offset = 1.0, .color = {0.0F, 0.0F, 1.0F, 1.0F}},
+  }};
+  std::array<double, 20> packed_stops{};
+  plainroot_render_command_v2 typed_gradient{};
+  const bool built_gradient = plainroot::render::make_gradient(
+      common, plainroot::render::GradientShape::rectangle,
+      {.kind = plainroot::render::GradientKind::linear,
+       .points = {0.0F, 0.0F, 1.0F, 1.0F}, .stops = typed_stops},
+      &typed_gradient, packed_stops);
+  if (!built_gradient ||
+      !plainroot_render_command_v2_validate(&typed_gradient) ||
+      typed_gradient.base.bar_channel != 1 ||
+      typed_gradient.base.bar_count != 2 || packed_stops[8] != 1.0 ||
+      typed_gradient.uv[2] != 1.0F)
+    return 15;
+
   const float linear_points[] = {0.0F, 0.0F, 1.0F, 1.0F};
   const float radial_points[] = {0.5F, 0.5F, 1.0F, 0.5F};
   if (!emits_gradient(PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,

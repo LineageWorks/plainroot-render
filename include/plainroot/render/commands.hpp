@@ -3,6 +3,10 @@
 
 #include <plainroot/render/render.h>
 
+#include <algorithm>
+#include <array>
+#include <span>
+
 namespace plainroot::render {
 
 struct ArcPayload {
@@ -22,6 +26,51 @@ struct WavyLinePayload {
   float start_fraction = 0.0F;
   float extent_fraction = 1.0F;
 };
+
+enum class GradientKind : uint32_t { linear = 1, radial = 2 };
+enum class GradientShape : uint32_t { rectangle, ellipse };
+
+struct GradientStop {
+  double offset = 0.0;
+  std::array<float, 4> color{};
+};
+
+struct GradientPayload {
+  GradientKind kind = GradientKind::linear;
+  // Linear: start and end points. Radial: center and radius point.
+  std::array<float, 4> points{};
+  std::span<const GradientStop> stops;
+};
+
+inline bool make_gradient(const Command& common, GradientShape shape,
+                          const GradientPayload& payload, CommandV2* output,
+                          std::span<double> packed_stops) {
+  if (output == nullptr || payload.stops.size() < 2 ||
+      payload.stops.size() > 4 ||
+      packed_stops.size() < payload.stops.size() * 5)
+    return false;
+  for (size_t stop = 0; stop < payload.stops.size(); ++stop) {
+    const auto offset = stop * 5;
+    packed_stops[offset] = payload.stops[stop].offset;
+    for (size_t component = 0; component < 4; ++component)
+      packed_stops[offset + component + 1] =
+          payload.stops[stop].color[component];
+  }
+
+  *output = {};
+  output->struct_size = sizeof(*output);
+  output->base = common;
+  output->base.struct_size = sizeof(output->base);
+  output->base.type = shape == GradientShape::ellipse
+                          ? PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE
+                          : PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE;
+  output->base.bar_channel = static_cast<uint32_t>(payload.kind);
+  output->base.bar_count = static_cast<uint32_t>(payload.stops.size());
+  output->base.spectrum = packed_stops.data();
+  output->base.spectrum_count = output->base.bar_count * 5;
+  std::copy(payload.points.begin(), payload.points.end(), output->uv);
+  return true;
+}
 
 // Converts semantic shape data into the stable v2 command representation.
 // The common command supplies bounds, color, clipping, and routing metadata.
