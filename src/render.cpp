@@ -265,6 +265,44 @@ bool valid_command_v2(const plainroot_render_command_v2& command) {
                                 value <= 1.0F;
                        });
   }
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_POLYLINE) {
+    const auto& base = command.base;
+    if (command.image_id != 0 || command.layout != nullptr ||
+        !finite_rect(base.x, base.y, base.width, base.height) ||
+        !std::isfinite(base.x + base.width) ||
+        !std::isfinite(base.y + base.height) ||
+        !std::isfinite(base.corner_radius) || base.corner_radius <= 0.0F ||
+        base.bar_count < 2 || base.bar_count > 4096 ||
+        base.spectrum == nullptr || base.spectrum_count != base.bar_count * 6 ||
+        (base.has_clip != 0 &&
+         !finite_rect(base.clip_x, base.clip_y, base.clip_width,
+                      base.clip_height)) ||
+        !std::all_of(std::begin(base.color), std::end(base.color),
+                     [](float value) {
+                       return std::isfinite(value) && value >= 0.0F &&
+                              value <= 1.0F;
+                     }))
+      return false;
+    for (uint32_t point = 0; point < base.bar_count; ++point) {
+      const auto offset = static_cast<std::size_t>(point) * 6;
+      if (!std::isfinite(base.spectrum[offset]) ||
+          !std::isfinite(base.spectrum[offset + 1]) ||
+          base.spectrum[offset] < 0.0 || base.spectrum[offset] > base.width ||
+          base.spectrum[offset + 1] < 0.0 ||
+          base.spectrum[offset + 1] > base.height)
+        return false;
+      for (std::size_t component = 2; component < 6; ++component) {
+        const double value = base.spectrum[offset + component];
+        if (!std::isfinite(value) || value < 0.0 || value > 1.0)
+          return false;
+      }
+      if (point != 0 &&
+          base.spectrum[offset] == base.spectrum[offset - 6] &&
+          base.spectrum[offset + 1] == base.spectrum[offset - 5])
+        return false;
+    }
+    return true;
+  }
   if (command.base.type == PLAINROOT_RENDER_COMMAND_IMAGE) {
     if (command.image_id == 0 || command.layout != nullptr ||
         !finite_rect(command.base.x, command.base.y, command.base.width,
@@ -402,7 +440,8 @@ int plainroot_render_command_list_v2_emit(plainroot_render_command_list_v2 *list
     if (command->base.type == PLAINROOT_RENDER_COMMAND_SPECTRUM_BARS ||
         command->base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE ||
         command->base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE ||
-        command->base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON) {
+        command->base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON ||
+        command->base.type == PLAINROOT_RENDER_COMMAND_POLYLINE) {
       owned.spectrum.assign(command->base.spectrum,
                             command->base.spectrum + command->base.spectrum_count);
       owned.value.base.spectrum = owned.spectrum.data();

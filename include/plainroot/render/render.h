@@ -43,6 +43,7 @@ typedef enum plainroot_render_command_type_v2 {
   PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON = 10,
   PLAINROOT_RENDER_COMMAND_ARC = 11,
   PLAINROOT_RENDER_COMMAND_WAVY_LINE = 12,
+  PLAINROOT_RENDER_COMMAND_POLYLINE = 13,
 } plainroot_render_command_type_v2;
 
 /* Input strings and spectrum arrays are copied by emit(). */
@@ -93,6 +94,10 @@ typedef struct plainroot_render_command_v1 {
  * base.x/y/width/height as bounds, base.corner_radius as stroke width,
  * base.bar_gap as wavelength, uv[0] as amplitude, uv[1] as phase in turns,
  * uv[2] as the start fraction, and uv[3] as the drawn length fraction. The
+ * POLYLINE command uses base.x/y/width/height as bounds, base.corner_radius
+ * as stroke width, bar_count as point count (2..4096), and spectrum as packed
+ * point tuples [x, y, red, green, blue, alpha] in logical coordinates. The
+ * renderer interpolates vertex colors along the stroke. The
  * emit function copies spectrum data for all extended commands that use it. */
 typedef struct plainroot_render_command_v2 {
   uint32_t struct_size;
