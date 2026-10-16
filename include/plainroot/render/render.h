@@ -151,6 +151,7 @@ PLAINROOT_RENDER_API int plainroot_render_command_list_v2_get(
 namespace plainroot::render {
 
 using Command = ::plainroot_render_command_v1;
+using CommandV2 = ::plainroot_render_command_v2;
 
 class CommandList final {
  public:
@@ -190,6 +191,50 @@ class CommandList final {
 
  private:
   ::plainroot_render_command_list *handle_ = nullptr;
+};
+
+class CommandListV2 final {
+ public:
+  CommandListV2() noexcept
+      : handle_(::plainroot_render_command_list_v2_create()) {}
+  ~CommandListV2() {
+    ::plainroot_render_command_list_v2_destroy(handle_);
+  }
+
+  CommandListV2(const CommandListV2&) = delete;
+  CommandListV2& operator=(const CommandListV2&) = delete;
+  CommandListV2(CommandListV2&& other) noexcept
+      : handle_(std::exchange(other.handle_, nullptr)) {}
+  CommandListV2& operator=(CommandListV2&& other) noexcept {
+    if (this == &other) return *this;
+    ::plainroot_render_command_list_v2_destroy(handle_);
+    handle_ = std::exchange(other.handle_, nullptr);
+    return *this;
+  }
+
+  bool valid() const noexcept { return handle_ != nullptr; }
+  ::plainroot_render_command_list_v2* native_handle() const noexcept {
+    return handle_;
+  }
+  void clear() noexcept { ::plainroot_render_command_list_v2_clear(handle_); }
+  size_t size() const noexcept {
+    return ::plainroot_render_command_list_v2_count(handle_);
+  }
+  bool emit(const CommandV2& command) noexcept {
+    auto value = command;
+    value.struct_size = sizeof(value);
+    value.base.struct_size = sizeof(value.base);
+    return ::plainroot_render_command_list_v2_emit(handle_, &value) != 0;
+  }
+  bool get(size_t index, CommandV2* command) const noexcept {
+    if (command == nullptr) return false;
+    command->struct_size = sizeof(*command);
+    command->base.struct_size = sizeof(command->base);
+    return ::plainroot_render_command_list_v2_get(handle_, index, command) != 0;
+  }
+
+ private:
+  ::plainroot_render_command_list_v2* handle_ = nullptr;
 };
 
 }  // namespace plainroot::render
