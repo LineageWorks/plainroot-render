@@ -108,6 +108,32 @@ int main() {
       typed_gradient.uv[2] != 1.0F)
     return 15;
 
+  const std::array<plainroot::render::Point, 4> typed_polygon{{
+      {10.0, 10.0}, {90.0, 10.0}, {90.0, 90.0}, {10.0, 90.0}}};
+  auto point_common = common;
+  point_common.x = 0.0F;
+  point_common.y = 0.0F;
+  point_common.width = 100.0F;
+  point_common.height = 100.0F;
+  std::vector<double> typed_points;
+  plainroot_render_command_v2 typed_polygon_command{};
+  if (!plainroot::render::make_convex_polygon(
+          point_common, typed_polygon, &typed_polygon_command, typed_points) ||
+      !plainroot_render_command_v2_validate(&typed_polygon_command) ||
+      typed_polygon_command.base.bar_count != 4 || typed_points[4] != 90.0)
+    return 16;
+  const std::array<plainroot::render::PolylinePoint, 2> typed_polyline{{
+      {.x = 1.0, .y = 2.0, .color = {1.0F, 0.0F, 0.0F, 1.0F}},
+      {.x = 20.0, .y = 21.0, .color = {0.0F, 1.0F, 0.0F, 1.0F}}}};
+  plainroot_render_command_v2 typed_polyline_command{};
+  if (!plainroot::render::make_polyline(
+          point_common, 2.0F, typed_polyline, &typed_polyline_command,
+          typed_points) ||
+      !plainroot_render_command_v2_validate(&typed_polyline_command) ||
+      typed_polyline_command.base.corner_radius != 2.0F ||
+      typed_points.size() != 12 || typed_points[9] != 1.0)
+    return 17;
+
   const float linear_points[] = {0.0F, 0.0F, 1.0F, 1.0F};
   const float radial_points[] = {0.5F, 0.5F, 1.0F, 0.5F};
   if (!emits_gradient(PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <vector>
 
 namespace plainroot::render {
 
@@ -41,6 +42,65 @@ struct GradientPayload {
   std::array<float, 4> points{};
   std::span<const GradientStop> stops;
 };
+
+struct Point {
+  double x = 0.0;
+  double y = 0.0;
+};
+
+struct PolylinePoint {
+  double x = 0.0;
+  double y = 0.0;
+  std::array<float, 4> color{};
+};
+
+inline bool make_convex_polygon(const Command& common,
+                                std::span<const Point> points,
+                                CommandV2* output,
+                                std::vector<double>& packed_points) {
+  if (output == nullptr || points.size() < 3 || points.size() > 64)
+    return false;
+  packed_points.resize(points.size() * 2);
+  for (size_t index = 0; index < points.size(); ++index) {
+    packed_points[index * 2] = points[index].x;
+    packed_points[index * 2 + 1] = points[index].y;
+  }
+  *output = {};
+  output->struct_size = sizeof(*output);
+  output->base = common;
+  output->base.struct_size = sizeof(output->base);
+  output->base.type = PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON;
+  output->base.bar_count = static_cast<uint32_t>(points.size());
+  output->base.spectrum = packed_points.data();
+  output->base.spectrum_count = static_cast<uint32_t>(packed_points.size());
+  return true;
+}
+
+inline bool make_polyline(const Command& common, float stroke_width,
+                          std::span<const PolylinePoint> points,
+                          CommandV2* output,
+                          std::vector<double>& packed_points) {
+  if (output == nullptr || points.size() < 2 || points.size() > 4096)
+    return false;
+  packed_points.resize(points.size() * 6);
+  for (size_t index = 0; index < points.size(); ++index) {
+    const size_t offset = index * 6;
+    packed_points[offset] = points[index].x;
+    packed_points[offset + 1] = points[index].y;
+    for (size_t component = 0; component < 4; ++component)
+      packed_points[offset + component + 2] = points[index].color[component];
+  }
+  *output = {};
+  output->struct_size = sizeof(*output);
+  output->base = common;
+  output->base.struct_size = sizeof(output->base);
+  output->base.type = PLAINROOT_RENDER_COMMAND_POLYLINE;
+  output->base.corner_radius = stroke_width;
+  output->base.bar_count = static_cast<uint32_t>(points.size());
+  output->base.spectrum = packed_points.data();
+  output->base.spectrum_count = static_cast<uint32_t>(packed_points.size());
+  return true;
+}
 
 inline bool make_gradient(const Command& common, GradientShape shape,
                           const GradientPayload& payload, CommandV2* output,
