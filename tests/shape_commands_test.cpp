@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 namespace {
 
@@ -107,6 +108,11 @@ int main() {
       typed_gradient.base.bar_count != 2 || packed_stops[8] != 1.0 ||
       typed_gradient.uv[2] != 1.0F)
     return 15;
+  auto invalid_gradient = typed_gradient;
+  std::array<double, 20> descending_stops = packed_stops;
+  descending_stops[5] = -0.1;
+  invalid_gradient.base.spectrum = descending_stops.data();
+  if (plainroot_render_command_v2_validate(&invalid_gradient)) return 29;
 
   auto equal_left = basic_command(PLAINROOT_RENDER_COMMAND_TEXT);
   auto equal_right = equal_left;
@@ -180,6 +186,20 @@ int main() {
   if (emits_gradient(PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE, 1,
                      degenerate_gradient))
     return 13;
+
+  auto invalid_size = basic_command(PLAINROOT_RENDER_COMMAND_RECTANGLE);
+  invalid_size.struct_size -= 1;
+  if (plainroot_render_command_validate_v1(&invalid_size)) return 25;
+  auto invalid_color = basic_command(PLAINROOT_RENDER_COMMAND_RECTANGLE);
+  invalid_color.color[2] = std::numeric_limits<float>::quiet_NaN();
+  if (plainroot_render_command_validate_v1(&invalid_color)) return 26;
+  auto invalid_arc = arc;
+  invalid_arc.uv[0] = 1.0F;
+  if (plainroot_render_command_v2_validate(&invalid_arc)) return 27;
+  auto invalid_wavy_line = wavy;
+  invalid_wavy_line.uv[2] = 0.8F;
+  invalid_wavy_line.uv[3] = 0.4F;
+  if (plainroot_render_command_v2_validate(&invalid_wavy_line)) return 28;
 
   const std::array<double, 8> square = {10, 10, 90, 10, 90, 90, 10, 90};
   if (!emits_polygon(square.data(), 4)) return 1;
