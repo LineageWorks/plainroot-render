@@ -2,6 +2,7 @@
 #include <plainroot/render/text.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <new>
@@ -360,6 +361,34 @@ bool valid_command_v2(const plainroot_render_command_v2& command) {
             finite_rect(command.base.clip_x, command.base.clip_y,
                         command.base.clip_width, command.base.clip_height));
   }
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_LAYER) {
+    const auto& base = command.base;
+    return command.image_id == 0 && command.layout == nullptr &&
+           base.text == nullptr && base.spectrum == nullptr &&
+           base.spectrum_count == 0 && base.bar_count == 0 &&
+           base.bar_channel == 0 && std::isfinite(base.x) &&
+           std::isfinite(base.y) &&
+           std::all_of(std::begin(base.color), std::end(base.color),
+                       [](float value) {
+                         return std::isfinite(value) && value >= 0.0F &&
+                                value <= 1.0F;
+                       }) &&
+           (base.has_clip == 0 ||
+            finite_rect(base.clip_x, base.clip_y, base.clip_width,
+                        base.clip_height));
+  }
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_POP_LAYER) {
+    const auto& base = command.base;
+    return command.image_id == 0 && command.layout == nullptr &&
+           base.text == nullptr && base.spectrum == nullptr &&
+           base.spectrum_count == 0 && base.bar_count == 0 &&
+           base.bar_channel == 0 && base.x == 0.0F && base.y == 0.0F &&
+           base.width == 0.0F && base.height == 0.0F && base.has_clip == 0 &&
+           base.clip_x == 0.0F && base.clip_y == 0.0F &&
+           base.clip_width == 0.0F && base.clip_height == 0.0F &&
+           std::all_of(std::begin(base.color), std::end(base.color),
+                       [](float value) { return value == 0.0F; });
+  }
   return false;
 }
 
@@ -447,6 +476,49 @@ void plainroot_render_command_list_v2_clear(plainroot_render_command_list_v2 *li
 size_t plainroot_render_command_list_v2_count(
     const plainroot_render_command_list_v2 *list) {
   return list ? list->commands.size() : 0;
+}
+int plainroot_render_command_list_v2_validate(
+    const plainroot_render_command_list_v2 *list) {
+  if (list == nullptr) return 0;
+  struct LayerScope {
+    uint64_t target_id;
+    void* user_tag;
+  };
+  constexpr std::size_t kMaximumLayerDepth = 16;
+  std::array<LayerScope, kMaximumLayerDepth> stack{};
+  std::size_t depth = 0;
+  for (const auto& owned : list->commands) {
+    const auto& command = owned.value;
+    if (command.base.type == PLAINROOT_RENDER_COMMAND_CLEAR_COLOR && depth != 0)
+      return 0;
+    if (command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_LAYER) {
+      if (depth == stack.size()) return 0;
+      if (depth != 0) {
+        const auto& parent = stack[depth - 1];
+        if ((parent.target_id != 0 && command.base.target_id != 0 &&
+             parent.target_id != command.base.target_id) ||
+            (parent.user_tag != nullptr && command.base.user_tag != nullptr &&
+             parent.user_tag != command.base.user_tag))
+          return 0;
+      }
+      stack[depth++] = {command.base.target_id, command.base.user_tag};
+    } else if (command.base.type == PLAINROOT_RENDER_COMMAND_POP_LAYER) {
+      if (depth == 0) return 0;
+      const auto& open = stack[depth - 1];
+      if (open.target_id != command.base.target_id ||
+          open.user_tag != command.base.user_tag)
+        return 0;
+      --depth;
+    } else if (depth != 0) {
+      const auto& open = stack[depth - 1];
+      if ((open.target_id != 0 && command.base.target_id != 0 &&
+           open.target_id != command.base.target_id) ||
+          (open.user_tag != nullptr && command.base.user_tag != nullptr &&
+           open.user_tag != command.base.user_tag))
+        return 0;
+    }
+  }
+  return depth == 0 ? 1 : 0;
 }
 int plainroot_render_command_v2_validate(const plainroot_render_command_v2 *command) {
   return command && valid_command_v2(*command) ? 1 : 0;

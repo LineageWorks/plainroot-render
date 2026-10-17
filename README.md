@@ -53,6 +53,16 @@ edge at `base.x` and its baseline at `base.y` for both LTR and RTL text. The
 owning graphics API defines the coordinate units and scale applied to a
 submitted frame.
 
+The additive v2 command list defines isolated `PUSH_LAYER`/`POP_LAYER` scopes
+for subtree presentation. A push carries logical x/y translation, group opacity
+in `base.color[3]`, and an optional fixed clip rectangle. Descendant coordinates
+and clips receive accumulated translations; nested opacity is applied once
+when each group is composited with source-over blending. Layer scopes must be
+balanced, remain on one target, cannot contain `CLEAR_COLOR`, and may nest to
+16 levels. Call `plainroot_render_command_list_v2_validate()` before submitting
+a complete list. The current Vulkan backend does not yet execute these scopes;
+it rejects them explicitly until its bounded intermediate-surface path lands.
+
 The v2 list also supports solid convex polygon fills. Set the command type to
 `PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON`, provide the polygon bounds in
 `base.x/y/width/height`, the vertex count in `base.bar_count`, and absolute

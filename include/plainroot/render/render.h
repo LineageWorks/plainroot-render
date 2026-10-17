@@ -44,6 +44,8 @@ typedef enum plainroot_render_command_type_v2 {
   PLAINROOT_RENDER_COMMAND_ARC = 11,
   PLAINROOT_RENDER_COMMAND_WAVY_LINE = 12,
   PLAINROOT_RENDER_COMMAND_POLYLINE = 13,
+  PLAINROOT_RENDER_COMMAND_PUSH_LAYER = 14,
+  PLAINROOT_RENDER_COMMAND_POP_LAYER = 15,
 } plainroot_render_command_type_v2;
 
 /* Input strings and spectrum arrays are copied by emit(). */
@@ -97,7 +99,14 @@ typedef struct plainroot_render_command_v1 {
  * POLYLINE command uses base.x/y/width/height as bounds, base.corner_radius
  * as stroke width, bar_count as point count (2..4096), and spectrum as packed
  * point tuples [x, y, red, green, blue, alpha] in logical coordinates. The
- * renderer interpolates vertex colors along the stroke. The
+ * renderer interpolates vertex colors along the stroke. PUSH_LAYER begins an
+ * isolated compositing group: base.x/y translate its descendants, color[3]
+ * is group opacity, and an optional base clip remains fixed while descendants
+ * move. POP_LAYER ends the most recently opened group. Descendant geometry and
+ * clips receive accumulated translations; nested group opacity is composited
+ * once per group, preserving overlap. Groups are target-local, must be
+ * balanced, and are limited to 16 levels. CLEAR_COLOR is not valid inside a
+ * group. Group commands have no image, text-layout, or spectrum payload. The
  * emit function copies spectrum data for all extended commands that use it. */
 typedef struct plainroot_render_command_v2 {
   uint32_t struct_size;
@@ -145,6 +154,9 @@ PLAINROOT_RENDER_API void plainroot_render_command_list_v2_destroy(
 PLAINROOT_RENDER_API void plainroot_render_command_list_v2_clear(
     plainroot_render_command_list_v2 *list);
 PLAINROOT_RENDER_API size_t plainroot_render_command_list_v2_count(
+    const plainroot_render_command_list_v2 *list);
+/* Verifies balanced layer scopes and their nesting limit for a complete list. */
+PLAINROOT_RENDER_API int plainroot_render_command_list_v2_validate(
     const plainroot_render_command_list_v2 *list);
 PLAINROOT_RENDER_API int plainroot_render_command_v2_validate(
     const plainroot_render_command_v2 *command);
