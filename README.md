@@ -141,6 +141,13 @@ clusters describe shaping associations and are not a complete caret or
 hit-testing interface. Immutable contexts/layouts can be used from multiple
 threads; destruction must not race access to the same reference.
 
+Text layout V2 adds per-run weight, letter spacing, and line-height options
+without changing the V1 layout contract. Weight uses a font's `wght` variation
+axis when present and leaves static faces unchanged. Letter spacing is applied
+between shaped grapheme clusters. A requested line height sets the line gap
+when it exceeds ascent plus descent. Paragraph layout V2 carries the same
+typography options through wrapping; V1 callers retain their prior defaults.
+
 ## License
 
 Copyright © 2026 Alexei Nasra. This project is licensed under the GNU Lesser General Public License, version 3 or any later version. See [LICENSE](LICENSE) and [COPYING](COPYING).

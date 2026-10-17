@@ -5,6 +5,7 @@
 #include <hb.h>
 #include <hb-ot.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -81,6 +82,29 @@ std::shared_ptr<Font> create_font(
   return font;
 }
 }  // namespace
+
+std::shared_ptr<const plainroot_render_text_font_data>
+plainroot_render_text_font_with_weight(
+    const std::shared_ptr<const plainroot_render_text_font_data>& font,
+    float weight) {
+  if (!font || !std::isfinite(weight)) return font;
+  constexpr uint32_t weight_tag = PLAINROOT_RENDER_TEXT_TAG('w', 'g', 'h', 't');
+  hb_ot_var_axis_info_t axis{};
+  if (!hb_ot_var_find_axis_info(font->face, weight_tag, &axis)) return font;
+  const float value = std::clamp(weight, axis.min_value, axis.max_value);
+  auto variations = font->variations;
+  auto existing = std::find_if(variations.begin(), variations.end(),
+      [](const auto& item) {
+        return item.axis_tag == PLAINROOT_RENDER_TEXT_TAG('w', 'g', 'h', 't');
+      });
+  if (existing != variations.end() && existing->value == value) return font;
+  if (existing == variations.end()) variations.push_back({weight_tag, value});
+  else existing->value = value;
+  auto weighted = create_font(font->bytes.data(), font->bytes.size(),
+                              font->face_index, variations.data(),
+                              variations.size());
+  return weighted ? weighted : font;
+}
 
 extern "C" {
 plainroot_render_text_context *plainroot_render_text_context_create_v1(

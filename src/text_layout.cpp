@@ -449,6 +449,80 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
   }
 }
 
+plainroot_render_text_layout* plainroot_render_text_layout_create_v2(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v2* options) {
+  if (context == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      !std::isfinite(options->font_weight) || options->font_weight < 1.0F ||
+      options->font_weight > 1000.0F ||
+      !std::isfinite(options->letter_spacing) ||
+      std::abs(options->letter_spacing) > 4096.0F ||
+      !std::isfinite(options->line_height) || options->line_height < 0.0F ||
+      options->line_height > 16384.0F)
+    return nullptr;
+  try {
+    plainroot_render_text_context weighted;
+    weighted.fonts.reserve(context->fonts.size());
+    for (const auto& font : context->fonts)
+      weighted.fonts.push_back(
+          plainroot_render_text_font_with_weight(font, options->font_weight));
+    auto* layout = plainroot_render_text_layout_create_v1(&weighted,
+                                                           &options->base);
+    if (layout == nullptr) return nullptr;
+
+    struct ClusterBounds { float left, right; uint32_t id; size_t rightmost; };
+    std::vector<ClusterBounds> clusters;
+    clusters.reserve(layout->glyphs.size());
+    for (const auto& glyph : layout->glyphs) {
+      auto found = std::find_if(clusters.begin(), clusters.end(),
+          [&](const auto& item) { return item.id == glyph.cluster; });
+      const size_t glyph_index = static_cast<size_t>(&glyph - layout->glyphs.data());
+      if (found == clusters.end())
+        clusters.push_back({glyph.x, glyph.x, glyph.cluster, glyph_index});
+      else {
+        if (glyph.x < found->left) found->left = glyph.x;
+        if (glyph.x > found->right) {
+          found->right = glyph.x;
+          found->rightmost = glyph_index;
+        }
+      }
+    }
+    std::sort(clusters.begin(), clusters.end(), [](const auto& left,
+                                                   const auto& right) {
+      return left.left < right.left;
+    });
+    if (clusters.size() > 1 && options->letter_spacing != 0.0F) {
+      std::vector<float> offsets(clusters.size());
+      for (size_t i = 0; i < clusters.size(); ++i)
+        offsets[i] = options->letter_spacing * static_cast<float>(i);
+      for (size_t i = 0; i < layout->glyphs.size(); ++i) {
+        const auto found = std::find_if(clusters.begin(), clusters.end(),
+            [&](const auto& item) { return item.id == layout->glyphs[i].cluster; });
+        if (found == clusters.end()) continue;
+        const size_t cluster_index = static_cast<size_t>(found - clusters.begin());
+        layout->glyphs[i].x += offsets[cluster_index];
+      }
+      for (const auto& cluster : clusters) {
+        auto& glyph = layout->glyphs[cluster.rightmost];
+        glyph.advance_x += glyph.advance_x >= 0.0F
+            ? options->letter_spacing : -options->letter_spacing;
+      }
+      layout->metrics.advance_x = std::max(0.0F, layout->metrics.advance_x +
+          options->letter_spacing * static_cast<float>(clusters.size() - 1));
+    }
+    if (options->line_height > 0.0F) {
+      const float natural = layout->metrics.ascent + layout->metrics.descent;
+      layout->metrics.line_gap = options->line_height > natural
+          ? options->line_height - natural : layout->metrics.line_gap;
+    }
+    return layout;
+  } catch (...) {
+    return nullptr;
+  }
+}
+
 plainroot_render_text_layout* plainroot_render_text_layout_retain(
     const plainroot_render_text_layout* layout) {
   if (layout != nullptr)

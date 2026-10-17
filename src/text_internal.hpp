@@ -25,6 +25,11 @@ struct plainroot_render_text_context {
   std::vector<std::shared_ptr<const plainroot_render_text_font_data>> fonts;
 };
 
+std::shared_ptr<const plainroot_render_text_font_data>
+plainroot_render_text_font_with_weight(
+    const std::shared_ptr<const plainroot_render_text_font_data>& font,
+    float weight);
+
 struct plainroot_render_text_layout {
   mutable std::atomic<size_t> references{1};
   std::shared_ptr<const plainroot_render_text_font_data> font;

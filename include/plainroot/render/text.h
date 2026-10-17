@@ -87,6 +87,20 @@ typedef struct plainroot_render_text_layout_options_v1 {
   const char *language;
 } plainroot_render_text_layout_options_v1;
 
+/* V2 adds typographic metrics without changing the V1 contract. font_weight
+ * is a CSS/OpenType-like value in [1, 1000]; variable fonts with a `wght`
+ * axis use the nearest supported coordinate. Static faces retain their
+ * inherent weight. letter_spacing is added between shaped grapheme clusters.
+ * A zero line_height uses the face's natural line advance; otherwise the
+ * requested baseline advance is used when it is at least ascent + descent. */
+typedef struct plainroot_render_text_layout_options_v2 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v1 base;
+  float font_weight;
+  float letter_spacing;
+  float line_height;
+} plainroot_render_text_layout_options_v2;
+
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
@@ -139,6 +153,16 @@ typedef struct plainroot_render_text_paragraph_options_v1 {
   uint32_t script_tag;
   const char *language;
 } plainroot_render_text_paragraph_options_v1;
+
+/* V2 adds the same run typography controls as text layout V2. line_height is
+ * the minimum baseline advance; line_spacing remains additive. */
+typedef struct plainroot_render_text_paragraph_options_v2 {
+  uint32_t struct_size;
+  plainroot_render_text_paragraph_options_v1 base;
+  float font_weight;
+  float letter_spacing;
+  float line_height;
+} plainroot_render_text_paragraph_options_v2;
 
 typedef struct plainroot_render_text_paragraph_line_v1 {
   uint32_t struct_size;
@@ -214,6 +238,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_v1(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_v2(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v2 *options);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(
@@ -252,6 +280,11 @@ PLAINROOT_RENDER_API plainroot_render_text_paragraph_layout *
 plainroot_render_text_paragraph_layout_create_v1(
     const plainroot_render_text_context *context,
     const plainroot_render_text_paragraph_options_v1 *options,
+    const plainroot_render_text_run_v1 *runs, size_t run_count);
+PLAINROOT_RENDER_API plainroot_render_text_paragraph_layout *
+plainroot_render_text_paragraph_layout_create_v2(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_paragraph_options_v2 *options,
     const plainroot_render_text_run_v1 *runs, size_t run_count);
 PLAINROOT_RENDER_API void plainroot_render_text_paragraph_layout_destroy(
     plainroot_render_text_paragraph_layout *paragraph);
