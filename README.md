@@ -24,12 +24,13 @@ meson compile -C builddir
 meson install -C builddir
 ```
 
-Installation provides `libplainroot-render.so`,
-`include/plainroot/render/render.h`, and the `plainroot-render` pkg-config module.
-Consumers can find the dependency with Meson:
+Installation provides `libplainroot-render.so`, the public headers under
+`include/plainroot/render/` (`render.h`, `commands.hpp`, and `text.h`), and the
+`plainroot-render` pkg-config module. Consumers can find the dependency with
+Meson:
 
 ```meson
-render_dep = dependency('plainroot-render', version: '>= 0.1.0')
+render_dep = dependency('plainroot-render', version: '>= 0.6.0')
 ```
 
 ## API lifecycle
@@ -60,8 +61,8 @@ and clips receive accumulated translations; nested opacity is applied once
 when each group is composited with source-over blending. Layer scopes must be
 balanced, remain on one target, cannot contain `CLEAR_COLOR`, and may nest to
 16 levels. Call `plainroot_render_command_list_v2_validate()` before submitting
-a complete list. The current Vulkan backend does not yet execute these scopes;
-it rejects them explicitly until its bounded intermediate-surface path lands.
+a complete list. The Vulkan backend executes these scopes with bounded
+intermediate surfaces.
 
 The v2 list also supports solid convex polygon fills. Set the command type to
 `PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON`, provide the polygon bounds in
@@ -97,10 +98,10 @@ and reading. This is a scene-command foundation, not a complete display-list
 or UI toolkit. It defines generic image handles, shaped text layouts, and
 commands; the graphics backend defines resource ownership and frame submission
 while preserving these neutral command types. `plainroot-ui` builds reusable
-widgets on these commands, and the planned `plainroot-toolkit` integrates UI with
-application, window, input, and rendering lifecycles. Keep window-system and
-GPU resource handles out of this library so other backends and headless
-consumers can use it.
+widgets on these commands, and `plainroot-toolkit` coordinates application,
+window, input, and rendering lifecycles for interactive consumers. Keep
+window-system and GPU resource handles out of this library so other backends
+and headless consumers can use it.
 
 ## Reusable text layouts
 
