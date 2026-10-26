@@ -6,7 +6,11 @@
 #include <hb-ot.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
@@ -16,6 +20,99 @@ namespace {
 
 using HbFont = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
 using HbBuffer = std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>;
+
+struct TextProfileMetrics {
+  bool enabled = [] {
+    const char* value = std::getenv("PLAINROOT_PROFILE_RENDER");
+    return value != nullptr && value[0] != '\0' && value[0] != '0';
+  }();
+  std::chrono::steady_clock::time_point started =
+      std::chrono::steady_clock::now();
+  double total_ms = 0.0;
+  double maximum_ms = 0.0;
+  std::uint64_t samples = 0;
+  std::uint64_t utf8_bytes = 0;
+  std::uint64_t glyphs = 0;
+  std::uint64_t maximum_utf8_bytes = 0;
+  std::uint64_t maximum_glyphs = 0;
+};
+
+void report_text_shape_profile(bool final);
+
+TextProfileMetrics& text_profile_metrics() {
+  static TextProfileMetrics metrics;
+  static const bool exit_report_registered =
+      std::atexit([] { report_text_shape_profile(true); }) == 0;
+  (void)exit_report_registered;
+  return metrics;
+}
+
+void report_text_shape_profile(bool final) {
+  auto& metrics = text_profile_metrics();
+  if (!metrics.enabled || metrics.samples == 0) return;
+  const auto now = std::chrono::steady_clock::now();
+  const double elapsed =
+      std::chrono::duration<double>(now - metrics.started).count();
+  if (!final && elapsed < 1.0) return;
+  std::fprintf(stderr,
+      "plainroot-render-profile final=%u interval_s=%.2f shapes_n=%llu "
+      "shape_avg_ms=%.3f shape_max_ms=%.3f utf8_bytes=%llu glyphs=%llu "
+      "max_text_bytes=%llu max_glyphs=%llu\n",
+      final ? 1U : 0U, elapsed,
+      static_cast<unsigned long long>(metrics.samples),
+      metrics.samples ? metrics.total_ms / metrics.samples : 0.0,
+      metrics.maximum_ms,
+      static_cast<unsigned long long>(metrics.utf8_bytes),
+      static_cast<unsigned long long>(metrics.glyphs),
+      static_cast<unsigned long long>(metrics.maximum_utf8_bytes),
+      static_cast<unsigned long long>(metrics.maximum_glyphs));
+  metrics.started = now;
+  metrics.total_ms = 0.0;
+  metrics.maximum_ms = 0.0;
+  metrics.samples = 0;
+  metrics.utf8_bytes = 0;
+  metrics.glyphs = 0;
+  metrics.maximum_utf8_bytes = 0;
+  metrics.maximum_glyphs = 0;
+}
+
+void record_text_shape(double milliseconds, std::uint32_t utf8_bytes,
+                       std::size_t glyphs) {
+  auto& metrics = text_profile_metrics();
+  if (!metrics.enabled) return;
+  metrics.total_ms += milliseconds;
+  metrics.maximum_ms = std::max(metrics.maximum_ms, milliseconds);
+  ++metrics.samples;
+  metrics.utf8_bytes += utf8_bytes;
+  metrics.glyphs += static_cast<std::uint64_t>(glyphs);
+  metrics.maximum_utf8_bytes = std::max<std::uint64_t>(
+      metrics.maximum_utf8_bytes, utf8_bytes);
+  metrics.maximum_glyphs = std::max<std::uint64_t>(
+      metrics.maximum_glyphs, static_cast<std::uint64_t>(glyphs));
+  report_text_shape_profile(false);
+}
+
+class TextShapeProfileScope final {
+ public:
+  explicit TextShapeProfileScope(std::uint32_t utf8_bytes)
+      : enabled_(text_profile_metrics().enabled), utf8_bytes_(utf8_bytes) {
+    if (enabled_)
+      started_ = std::chrono::steady_clock::now();
+  }
+  ~TextShapeProfileScope() {
+    if (!enabled_) return;
+    const double milliseconds = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - started_).count();
+    record_text_shape(milliseconds, utf8_bytes_, glyphs_);
+  }
+  void set_glyph_count(std::size_t count) { glyphs_ = count; }
+
+ private:
+  bool enabled_;
+  std::uint32_t utf8_bytes_;
+  std::chrono::steady_clock::time_point started_;
+  std::size_t glyphs_ = 0;
+};
 
 bool ignorable_for_font_coverage(uint32_t value) {
   return value == 0x00ad || value == 0x034f || value == 0x061c ||
@@ -112,6 +209,7 @@ static plainroot_render_text_layout* create_shaped_layout(
       !valid_run(options->utf8, options->utf8_length))
     return nullptr;
 
+  TextShapeProfileScope profile(options->utf8_length);
   try {
     auto layout = std::make_unique<plainroot_render_text_layout>();
     layout->font = selected_font;
@@ -232,6 +330,7 @@ static plainroot_render_text_layout* create_shaped_layout(
     metrics.ink_y = static_cast<float>(ink_top);
     metrics.ink_width = static_cast<float>(ink_right - ink_left);
     metrics.ink_height = static_cast<float>(ink_bottom - ink_top);
+    profile.set_glyph_count(layout->glyphs.size());
     return layout.release();
   } catch (...) {
     return nullptr;
