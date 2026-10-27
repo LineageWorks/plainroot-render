@@ -79,10 +79,6 @@ ProgressiveWindowResult shape_progressive_visual_window(
         std::lower_bound(graphemes.begin(), graphemes.end(), anchor_local);
     if (anchor_boundary == graphemes.end() || *anchor_boundary != anchor_local)
       return progressive;
-    const std::size_t anchor_cluster =
-        static_cast<std::size_t>(anchor_boundary - graphemes.begin());
-    const std::size_t cluster_count = graphemes.size() - 1;
-
     const auto bidi_started = Clock::now();
     std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
     std::vector<FriBidiLevel> levels(logical.size());
@@ -107,11 +103,6 @@ ProgressiveWindowResult shape_progressive_visual_window(
     result.bidi_itemization_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - bidi_started)
             .count();
-    if (runs.size() != 1) {
-      result.status = Status::unsupported_visual_runs;
-      return progressive;
-    }
-
     std::size_t base_scratch =
         vector_capacity_bytes(codepoints) + vector_capacity_bytes(logical) +
         vector_capacity_bytes(logical_to_visual) +
@@ -121,83 +112,18 @@ ProgressiveWindowResult shape_progressive_visual_window(
       result.status = Status::resource_limit;
       return progressive;
     }
-
-    const Run &run = runs.front();
-    std::size_t radius = std::min<std::size_t>(8, cluster_count);
-    if (radius == 0)
-      radius = 1;
-    std::size_t shape_work_bytes = 0;
-    std::size_t previous_output_bytes = 0;
-    VisualWindowResult previous_window;
-    bool have_previous = false;
     const auto progressive_started = Clock::now();
-    while (true) {
-      const std::size_t first_cluster =
-          anchor_cluster > radius ? anchor_cluster - radius : 0;
-      const std::size_t last_cluster =
-          radius > cluster_count - std::min(anchor_cluster, cluster_count)
-              ? cluster_count
-              : std::min(cluster_count, anchor_cluster + radius);
-      const std::size_t item_start = graphemes[first_cluster];
-      const std::size_t item_end = graphemes[last_cluster];
-      VisualWindowResult current;
-      bool covers_extent = false;
-      bool full_run = false;
-      bool budget_exceeded = false;
-      if (!make_progressive_candidate_window(
-              context, options, document_byte_base, anchor_local,
-              anchor_affinity, extent_before, extent_after, item_start,
-              item_end, run, graphemes, output_budget_bytes,
-              paragraph_scratch_budget_bytes, shaping_work_budget_bytes,
-              base_scratch, previous_output_bytes, &shape_work_bytes,
-              &progressive.progressive_shaping_ms, &current, &covers_extent,
-              &full_run, &budget_exceeded)) {
-        result.status =
-            budget_exceeded ? Status::resource_limit : Status::shaping_failed;
-        result.fragments.clear();
-        result.carets.clear();
-        return progressive;
-      }
-      if (shape_work_bytes > shaping_work_budget_bytes) {
-        result.status = Status::resource_limit;
-        result.fragments.clear();
-        result.carets.clear();
-        return progressive;
-      }
-      ++progressive.expansion_iterations;
-      progressive.shaped_source_bytes = shape_work_bytes;
-      const bool stable = have_previous && covers_extent &&
-                          progressive_windows_match(previous_window, current);
-      if (stable || (full_run && covers_extent)) {
-        const double paragraph_decode_ms = result.paragraph_decode_ms;
-        const double bidi_itemization_ms = result.bidi_itemization_ms;
-        result = std::move(current);
-        result.paragraph_decode_ms = paragraph_decode_ms;
-        result.bidi_itemization_ms = bidi_itemization_ms;
-        progressive.stabilized_before_full_run = stable && !full_run;
-        progressive.shaped_full_run = full_run;
-        progressive.progressive_window_ms =
-            std::chrono::duration<double, std::milli>(Clock::now() -
-                                                      progressive_started)
-                .count();
-        return progressive;
-      }
-      if (first_cluster == 0 && last_cluster == cluster_count &&
-          !(full_run && covers_extent)) {
-        result.status = Status::shaping_failed;
-        return progressive;
-      }
-      previous_output_bytes = current.output_bytes_estimate;
-      previous_window = std::move(current);
-      have_previous = true;
-      const std::size_t next_radius =
-          radius > cluster_count / 2 ? cluster_count : radius * 2;
-      if (next_radius <= radius) {
-        result.status = Status::resource_limit;
-        return progressive;
-      }
-      radius = next_radius;
-    }
+    auto shaped = shape_progressive_visual_runs(
+        context, options, document_byte_base, anchor_local, anchor_affinity,
+        extent_before, extent_after, runs, graphemes, output_budget_bytes,
+        paragraph_scratch_budget_bytes, shaping_work_budget_bytes,
+        base_scratch);
+    shaped.window.paragraph_decode_ms = result.paragraph_decode_ms;
+    shaped.window.bidi_itemization_ms = result.bidi_itemization_ms;
+    shaped.progressive_window_ms = std::chrono::duration<double, std::milli>(
+                                       Clock::now() - progressive_started)
+                                       .count();
+    return shaped;
   } catch (...) {
     result.status = Status::resource_limit;
     result.fragments.clear();

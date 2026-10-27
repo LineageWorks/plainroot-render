@@ -26,7 +26,27 @@ bool make_progressive_candidate_window(
     std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes,
     std::size_t previous_output_bytes, std::size_t *shape_work_bytes,
     double *shape_ms, VisualWindowResult *window, bool *covers_extent,
-    bool *full_run, bool *budget_exceeded);
+    bool *full_run, bool *budget_exceeded, bool *anchor_not_found);
+
+ProgressiveWindowResult shape_progressive_run_window(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t document_byte_base, std::size_t anchor_local,
+    std::uint32_t anchor_affinity, float extent_before, float extent_after,
+    const detail::Run &run, const std::vector<std::uint32_t> &graphemes,
+    std::size_t output_budget_bytes, std::size_t scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes,
+    std::size_t persistent_output_bytes, std::size_t initial_work_bytes);
+
+ProgressiveWindowResult shape_progressive_visual_runs(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t document_byte_base, std::size_t anchor_local,
+    std::uint32_t anchor_affinity, float extent_before, float extent_after,
+    const std::vector<detail::Run> &runs,
+    const std::vector<std::uint32_t> &graphemes,
+    std::size_t output_budget_bytes, std::size_t scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes);
 
 } // namespace plainroot::render::prototype
 

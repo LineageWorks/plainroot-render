@@ -46,6 +46,22 @@ bool compare_visual_window(
         kParagraphScratchBudget);
   }
   if (window.status != Status::ok) {
+    if (window.status == Status::resource_limit) {
+      if (!window.fragments.empty() || !window.carets.empty() ||
+          window.glyph_count != 0 || window.output_bytes_estimate != 0) {
+        std::cerr << "resource-limit fallback returned partial output\n";
+        return false;
+      }
+      std::cout << "scenario=" << scenario_name << " mode="
+                << (progressive ? "progressive-window-compare"
+                                : "visual-window-compare")
+                << " source_bytes=" << source_bytes
+                << " position=" << position_name
+                << " fallback=resource-limit equivalent=not-attempted"
+                << " scratch_bytes=" << window.paragraph_scratch_bytes_estimate
+                << " output_bytes=" << window.output_bytes_estimate << '\n';
+      return true;
+    }
     std::cerr << "visual-window prototype failed with status "
               << static_cast<int>(window.status)
               << " scratch=" << window.paragraph_scratch_bytes_estimate
@@ -140,6 +156,7 @@ bool compare_visual_window(
     std::cerr << "visual caret count mismatch expected="
               << expected_carets.size() << " actual=" << actual_carets.size()
               << '\n';
+    std::size_t missing_count = 0;
     for (const auto &expected : expected_carets) {
       const auto found = std::find_if(
           actual_carets.begin(), actual_carets.end(), [&](const Caret &actual) {
@@ -147,10 +164,17 @@ bool compare_visual_window(
                    expected.affinity == actual.affinity &&
                    std::abs(expected.x - actual.x) <= position_tolerance;
           });
-      if (found == actual_carets.end())
-        std::cerr << "  missing actual for [" << expected.offset << ','
-                  << expected.affinity << ',' << expected.x << "]\n";
+      if (found == actual_carets.end()) {
+        ++missing_count;
+        if (missing_count <= 12)
+          std::cerr << "  missing actual for [" << expected.offset << ','
+                    << expected.affinity << ',' << expected.x << "]\n";
+      }
     }
+    if (missing_count > 12)
+      std::cerr << "  ... " << (missing_count - 12)
+                << " additional missing stops suppressed\n";
+    std::size_t unexpected_count = 0;
     for (const auto &actual : actual_carets) {
       const auto found = std::find_if(
           expected_carets.begin(), expected_carets.end(),
@@ -159,10 +183,16 @@ bool compare_visual_window(
                    expected.affinity == actual.affinity &&
                    std::abs(expected.x - actual.x) <= position_tolerance;
           });
-      if (found == expected_carets.end())
-        std::cerr << "  unexpected actual [" << actual.offset << ','
-                  << actual.affinity << ',' << actual.x << "]\n";
+      if (found == expected_carets.end()) {
+        ++unexpected_count;
+        if (unexpected_count <= 12)
+          std::cerr << "  unexpected actual [" << actual.offset << ','
+                    << actual.affinity << ',' << actual.x << "]\n";
+      }
     }
+    if (unexpected_count > 12)
+      std::cerr << "  ... " << (unexpected_count - 12)
+                << " additional unexpected stops suppressed\n";
   } else {
     for (std::size_t index = 0; index < expected_carets.size(); ++index) {
       const auto &expected = expected_carets[index];

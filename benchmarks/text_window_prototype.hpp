@@ -25,6 +25,7 @@ enum class Status {
   bidi_analysis_failed,
   shaping_failed,
   unsupported_visual_runs,
+  anchor_not_found,
 };
 
 struct Fragment final {
@@ -72,6 +73,10 @@ struct VisualWindowResult final {
   std::uint32_t anchor_affinity = PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING;
   float actual_visual_left = 0.0F;
   float actual_visual_right = 0.0F;
+  bool touches_visual_left_run_edge = false;
+  bool touches_visual_right_run_edge = false;
+  float visual_left_run_edge_x = 0.0F;
+  float visual_right_run_edge_x = 0.0F;
   std::vector<Fragment> fragments;
   std::vector<VisualCaret> carets;
 };

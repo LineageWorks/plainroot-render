@@ -30,6 +30,13 @@ bool progressive_windows_match(const VisualWindowResult &left,
       std::abs(left.actual_visual_left - right.actual_visual_left) >
           tolerance ||
       std::abs(left.actual_visual_right - right.actual_visual_right) >
+          tolerance ||
+      left.touches_visual_left_run_edge != right.touches_visual_left_run_edge ||
+      left.touches_visual_right_run_edge !=
+          right.touches_visual_right_run_edge ||
+      std::abs(left.visual_left_run_edge_x - right.visual_left_run_edge_x) >
+          tolerance ||
+      std::abs(left.visual_right_run_edge_x - right.visual_right_run_edge_x) >
           tolerance)
     return false;
 
@@ -88,12 +95,14 @@ bool make_progressive_candidate_window(
     std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes,
     std::size_t previous_output_bytes, std::size_t *shape_work_bytes,
     double *shape_ms, VisualWindowResult *window, bool *covers_extent,
-    bool *full_run, bool *budget_exceeded) {
+    bool *full_run, bool *budget_exceeded, bool *anchor_not_found) {
   if (shape_work_bytes == nullptr || shape_ms == nullptr || window == nullptr ||
       covers_extent == nullptr || full_run == nullptr ||
-      budget_exceeded == nullptr || item_start >= item_end)
+      budget_exceeded == nullptr || anchor_not_found == nullptr ||
+      item_start >= item_end)
     return false;
   *budget_exceeded = false;
+  *anchor_not_found = false;
   const std::size_t item_bytes = item_end - item_start;
   auto within_work_budget = [&](std::size_t amount) {
     const bool fits = *shape_work_bytes <= shaping_work_budget_bytes &&
@@ -128,8 +137,13 @@ bool make_progressive_candidate_window(
   if (!query_anchor_in_run(candidate.get(), item_run, 0.0F, normalization_shift,
                            document_byte_base,
                            document_byte_base + anchor_local, anchor_affinity,
-                           0, &anchor_matches, &anchor_run, &anchor_x) ||
-      anchor_matches == 0 || anchor_matches > 2)
+                           0, &anchor_matches, &anchor_run, &anchor_x))
+    return false;
+  if (anchor_matches == 0) {
+    *anchor_not_found = true;
+    return false;
+  }
+  if (anchor_matches > 2)
     return false;
 
   std::vector<detail::Cluster> clusters;
@@ -176,15 +190,26 @@ bool make_progressive_candidate_window(
   if (!std::isfinite(actual_left) || !std::isfinite(actual_right))
     return false;
 
-  *covers_extent =
-      (actual_left <= wanted_left || item_start == paragraph_run.byte_start) &&
-      (actual_right >= wanted_right || item_end == paragraph_run.byte_end);
+  const bool touches_left_edge =
+      (paragraph_run.direction == PLAINROOT_RENDER_TEXT_LTR &&
+       selected_start == paragraph_run.byte_start) ||
+      (paragraph_run.direction == PLAINROOT_RENDER_TEXT_RTL &&
+       selected_end == paragraph_run.byte_end);
+  const bool touches_right_edge =
+      (paragraph_run.direction == PLAINROOT_RENDER_TEXT_LTR &&
+       selected_end == paragraph_run.byte_end) ||
+      (paragraph_run.direction == PLAINROOT_RENDER_TEXT_RTL &&
+       selected_start == paragraph_run.byte_start);
+  *covers_extent = (actual_left <= wanted_left || touches_left_edge) &&
+                   (actual_right >= wanted_right || touches_right_edge);
   *full_run = item_start == paragraph_run.byte_start &&
               item_end == paragraph_run.byte_end;
   window->anchor_document_byte_offset = document_byte_base + anchor_local;
   window->anchor_affinity = anchor_affinity;
   window->actual_visual_left = actual_left - anchor_x;
   window->actual_visual_right = actual_right - anchor_x;
+  window->touches_visual_left_run_edge = touches_left_edge;
+  window->touches_visual_right_run_edge = touches_right_edge;
 
   if (selected_end - selected_start > output_budget_bytes) {
     *budget_exceeded = true;
@@ -241,6 +266,34 @@ bool make_progressive_candidate_window(
 
   std::vector<plainroot_render_text_caret_stop_data> candidate_carets;
   if (!copy_run_carets(candidate.get(), normalization_shift, &candidate_carets))
+    return false;
+  const auto edge_caret_x = [&](bool left_edge, float *edge_x) {
+    const std::uint64_t edge_byte =
+        left_edge ? (paragraph_run.direction == PLAINROOT_RENDER_TEXT_LTR
+                         ? paragraph_run.byte_start
+                         : paragraph_run.byte_end)
+                  : (paragraph_run.direction == PLAINROOT_RENDER_TEXT_LTR
+                         ? paragraph_run.byte_end
+                         : paragraph_run.byte_start);
+    const std::uint32_t edge_affinity =
+        edge_byte == paragraph_run.byte_start
+            ? PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING
+            : PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING;
+    const auto found =
+        std::find_if(candidate_carets.begin(), candidate_carets.end(),
+                     [item_start, edge_byte, edge_affinity](const auto &caret) {
+                       return item_start + caret.utf8_offset == edge_byte &&
+                              caret.affinity == edge_affinity;
+                     });
+    if (found == candidate_carets.end())
+      return false;
+    *edge_x = found->x - anchor_x;
+    return std::isfinite(*edge_x);
+  };
+  if ((touches_left_edge &&
+       !edge_caret_x(true, &window->visual_left_run_edge_x)) ||
+      (touches_right_edge &&
+       !edge_caret_x(false, &window->visual_right_run_edge_x)))
     return false;
   constexpr float caret_extent_tolerance = 0.1F;
   for (const auto &caret : candidate_carets) {
