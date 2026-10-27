@@ -64,3 +64,13 @@ text_bidi_tests = executable(
   ),
 )
 test('render Arabic shaping and mixed RTL text placement', text_bidi_tests)
+
+text_caret_tests = executable(
+  'plainroot-render-text-caret-tests',
+  'tests/text_caret_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render grapheme caret stops and bidi affinity', text_caret_tests)
