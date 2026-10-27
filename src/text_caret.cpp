@@ -42,6 +42,13 @@ struct GlyphCluster final {
 
 using CaretStop = plainroot_render_text_caret_stop_data;
 
+float caret_position_tolerance(float left, float right) {
+  const float magnitude = std::max(std::abs(left), std::abs(right));
+  const float next = std::nextafter(magnitude,
+                                    std::numeric_limits<float>::infinity());
+  return std::max(0.0001F, 2.0F * (next - magnitude));
+}
+
 bool grapheme_boundaries(std::string_view utf8,
                          std::vector<std::uint32_t> *boundaries) {
   if (boundaries == nullptr || utf8.size() >
@@ -378,7 +385,8 @@ bool build_caret_map(const plainroot_render_text_layout *layout,
         return false;
       if (!unique_stops.empty() &&
           unique_stops.back().utf8_offset == stop.utf8_offset &&
-          std::abs(unique_stops.back().x - stop.x) < 0.0001F) {
+          std::abs(unique_stops.back().x - stop.x) <=
+              caret_position_tolerance(unique_stops.back().x, stop.x)) {
         if (stop.affinity == PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING)
           unique_stops.back().affinity = stop.affinity;
         continue;
