@@ -85,4 +85,13 @@ if get_option('build_text_benchmark')
     ),
     install: false,
   )
+  executable(
+    'plainroot-render-text-window-benchmark',
+    'benchmarks/text_window_benchmark.cpp',
+    dependencies: declare_dependency(
+      link_with: render_library,
+      include_directories: include_directories('include'),
+    ),
+    install: false,
+  )
 endif
