@@ -74,3 +74,15 @@ text_caret_tests = executable(
   ),
 )
 test('render grapheme caret stops and bidi affinity', text_caret_tests)
+
+if get_option('build_text_benchmark')
+  executable(
+    'plainroot-render-text-benchmark',
+    'benchmarks/text_layout_benchmark.cpp',
+    dependencies: declare_dependency(
+      link_with: render_library,
+      include_directories: include_directories('include'),
+    ),
+    install: false,
+  )
+endif

@@ -1,0 +1,6 @@
+option(
+  'build_text_benchmark',
+  type: 'boolean',
+  value: false,
+  description: 'Build the non-installed text layout benchmark',
+)
