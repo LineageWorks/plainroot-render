@@ -20,6 +20,7 @@ bool compare_visual_window(
     float extent_before, float extent_after, float position_tolerance,
     std::size_t source_bytes, std::string_view scenario_name,
     std::string_view position_name, bool progressive) {
+  const float caret_position_tolerance = position_tolerance;
   plainroot::render::prototype::ProgressiveWindowResult progressive_result;
   plainroot::render::prototype::VisualWindowResult window;
   if (progressive) {
@@ -146,11 +147,11 @@ bool compare_visual_window(
   for (auto &stop : expected_carets)
     stop.x -= anchor_x;
   std::erase_if(expected_carets, [&](const Caret &stop) {
-    return stop.x < window.actual_visual_left - position_tolerance ||
-           stop.x > window.actual_visual_right + position_tolerance;
+    return stop.x < window.actual_visual_left - caret_position_tolerance ||
+           stop.x > window.actual_visual_right + caret_position_tolerance;
   });
-  coalesce_float_duplicate_stops(&expected_carets, position_tolerance);
-  coalesce_float_duplicate_stops(&actual_carets, position_tolerance);
+  coalesce_float_duplicate_stops(&expected_carets, caret_position_tolerance);
+  coalesce_float_duplicate_stops(&actual_carets, caret_position_tolerance);
   if (expected_carets.size() != actual_carets.size()) {
     equivalent = false;
     std::cerr << "visual caret count mismatch expected="
@@ -162,7 +163,7 @@ bool compare_visual_window(
           actual_carets.begin(), actual_carets.end(), [&](const Caret &actual) {
             return expected.offset == actual.offset &&
                    expected.affinity == actual.affinity &&
-                   std::abs(expected.x - actual.x) <= position_tolerance;
+                   std::abs(expected.x - actual.x) <= caret_position_tolerance;
           });
       if (found == actual_carets.end()) {
         ++missing_count;
@@ -181,7 +182,7 @@ bool compare_visual_window(
           [&](const Caret &expected) {
             return expected.offset == actual.offset &&
                    expected.affinity == actual.affinity &&
-                   std::abs(expected.x - actual.x) <= position_tolerance;
+                   std::abs(expected.x - actual.x) <= caret_position_tolerance;
           });
       if (found == expected_carets.end()) {
         ++unexpected_count;
@@ -200,7 +201,7 @@ bool compare_visual_window(
       if (expected.offset != actual.offset ||
           expected.affinity != actual.affinity ||
           std::abs(static_cast<double>(expected.x) - actual.x) >
-              position_tolerance) {
+              caret_position_tolerance) {
         equivalent = false;
         std::cerr << "visual caret mismatch index=" << index << " expected=["
                   << expected.offset << ',' << expected.affinity << ','
@@ -213,10 +214,10 @@ bool compare_visual_window(
   const auto anchor_found =
       std::find_if(actual_carets.begin(), actual_carets.end(),
                    [document_base, anchor_offset, anchor_affinity,
-                    position_tolerance](const Caret &stop) {
+                    caret_position_tolerance](const Caret &stop) {
                      return stop.offset == document_base + anchor_offset &&
                             stop.affinity == anchor_affinity &&
-                            std::abs(stop.x) <= position_tolerance;
+                            std::abs(stop.x) <= caret_position_tolerance;
                    });
   equivalent = equivalent && anchor_found != actual_carets.end();
   if (anchor_found == actual_carets.end())
@@ -228,6 +229,7 @@ bool compare_visual_window(
             << (progressive ? "progressive-window-compare"
                             : "visual-window-compare")
             << " source_bytes=" << source_bytes << " position=" << position_name
+            << " caret_tolerance_px=" << caret_position_tolerance
             << " anchor_offset=" << anchor_offset
             << " anchor_affinity=" << anchor_affinity
             << " requested_before=" << extent_before
@@ -243,6 +245,7 @@ bool compare_visual_window(
               << progressive_result.progressive_window_ms
               << " shaped_source_bytes="
               << progressive_result.shaped_source_bytes
+              << " visual_runs_shaped=" << progressive_result.visual_runs_shaped
               << " expansion_iterations="
               << progressive_result.expansion_iterations
               << " stabilized_before_full_run="

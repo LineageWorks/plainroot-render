@@ -85,6 +85,7 @@ struct ProgressiveWindowResult final {
   VisualWindowResult window;
   std::size_t shaped_source_bytes = 0;
   std::size_t expansion_iterations = 0;
+  std::size_t visual_runs_shaped = 0;
   double progressive_shaping_ms = 0.0;
   double progressive_window_ms = 0.0;
   bool stabilized_before_full_run = false;
@@ -118,11 +119,9 @@ shape_visual_window(const plainroot_render_text_context *context,
                     float extent_after, std::size_t output_budget_bytes,
                     std::size_t paragraph_scratch_budget_bytes);
 
-/* Experimental local-shaping prototype. It doubles a grapheme-complete
- * neighborhood around the anchor until the requested visual extent is
- * covered and two consecutive window outputs agree. It currently supports
- * paragraphs consisting of one bidi/script run; multi-run requests fall back
- * explicitly rather than guessing cross-run widths. */
+/* Benchmark-only prototype. It resolves the complete paragraph into
+ * direction/script runs, progressively shapes the anchor run, and walks
+ * adjacent visual runs as needed to cover the requested extents. */
 ProgressiveWindowResult shape_progressive_visual_window(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options,

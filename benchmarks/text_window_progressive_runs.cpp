@@ -105,6 +105,7 @@ bool append_window(ProgressiveWindowResult *aggregate,
                segment.window.paragraph_scratch_bytes_estimate);
   aggregate->progressive_shaping_ms += segment.progressive_shaping_ms;
   aggregate->expansion_iterations += segment.expansion_iterations;
+  aggregate->visual_runs_shaped += segment.visual_runs_shaped;
   aggregate->shaped_source_bytes = segment.shaped_source_bytes;
   aggregate->stabilized_before_full_run =
       aggregate->stabilized_before_full_run &&
@@ -228,6 +229,7 @@ ProgressiveWindowResult shape_progressive_visual_runs(
   aggregate.window.status = Status::ok;
   aggregate.progressive_shaping_ms = accumulated_shaping_ms;
   aggregate.expansion_iterations = accumulated_iterations;
+  aggregate.visual_runs_shaped = anchor_window.visual_runs_shaped;
   aggregate.shaped_source_bytes = cumulative_work;
   aggregate.shaped_full_run = anchor_window.shaped_full_run;
   aggregate.stabilized_before_full_run =
@@ -309,6 +311,7 @@ ProgressiveWindowResult shape_progressive_visual_runs(
         }
         aggregate.progressive_shaping_ms += segment.progressive_shaping_ms;
         aggregate.expansion_iterations += segment.expansion_iterations;
+        aggregate.visual_runs_shaped += segment.visual_runs_shaped;
         aggregate.shaped_source_bytes = cumulative_work;
         aggregate.window.paragraph_scratch_bytes_estimate =
             std::max(aggregate.window.paragraph_scratch_bytes_estimate,

@@ -28,6 +28,13 @@ constexpr Scenario kScenarios[] = {
      "\xd8\xb4\xd9\x8e \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d "
      "Plainroot 123! ",
      PLAINROOT_RENDER_TEXT_RTL, "ar"},
+    {"short-visual-runs",
+     "a\xd8\xb4"
+     "a\xd7\xa9"
+     "a ",
+     PLAINROOT_RENDER_TEXT_LTR, "en"},
+    {"script-grapheme-boundary", "a\xcc\x81\xd8\xb4\xd9\x8e ",
+     PLAINROOT_RENDER_TEXT_RTL, "ar"},
     {"mixed-brackets",
      "\xd8\xa7\xd9\x84\xd8\xb9\xd8\xb1\xd8\xa8\xd9\x8a\xd8\xa9 "
      "(Plainroot [v2]) 123! \xd7\xa2\xd7\x91\xd7\xa8\xd7\x99\xd7\xaa ",

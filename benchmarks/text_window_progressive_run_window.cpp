@@ -111,6 +111,7 @@ ProgressiveWindowResult shape_progressive_run_window(
     if (full_run || stable) {
       progressive.stabilized_before_full_run = stable && !full_run;
       progressive.shaped_full_run = full_run;
+      progressive.visual_runs_shaped = 1;
       progressive.progressive_window_ms =
           std::chrono::duration<double, std::milli>(Clock::now() -
                                                     expansion_started)
