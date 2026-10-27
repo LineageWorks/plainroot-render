@@ -24,6 +24,7 @@ enum class Status {
   resource_limit,
   bidi_analysis_failed,
   shaping_failed,
+  unsupported_visual_runs,
 };
 
 struct Fragment final {
@@ -75,6 +76,16 @@ struct VisualWindowResult final {
   std::vector<VisualCaret> carets;
 };
 
+struct ProgressiveWindowResult final {
+  VisualWindowResult window;
+  std::size_t shaped_source_bytes = 0;
+  std::size_t expansion_iterations = 0;
+  double progressive_shaping_ms = 0.0;
+  double progressive_window_ms = 0.0;
+  bool stabilized_before_full_run = false;
+  bool shaped_full_run = false;
+};
+
 /* Benchmark-only prototype: resolve the complete paragraph, then shape the
  * intersections of a logical byte window with its bidi/script runs. Each
  * returned fragment owns only the selected item text and glyphs. This does
@@ -101,5 +112,18 @@ shape_visual_window(const plainroot_render_text_context *context,
                     std::uint32_t anchor_affinity, float extent_before,
                     float extent_after, std::size_t output_budget_bytes,
                     std::size_t paragraph_scratch_budget_bytes);
+
+/* Experimental local-shaping prototype. It doubles a grapheme-complete
+ * neighborhood around the anchor until the requested visual extent is
+ * covered and two consecutive window outputs agree. It currently supports
+ * paragraphs consisting of one bidi/script run; multi-run requests fall back
+ * explicitly rather than guessing cross-run widths. */
+ProgressiveWindowResult shape_progressive_visual_window(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t document_byte_base, std::size_t anchor_byte_offset,
+    std::uint32_t anchor_affinity, float extent_before, float extent_after,
+    std::size_t output_budget_bytes, std::size_t paragraph_scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes);
 
 } // namespace plainroot::render::prototype

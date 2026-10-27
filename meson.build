@@ -99,6 +99,8 @@ if get_option('build_text_benchmark')
     'benchmarks/text_window_compare_benchmark.cpp',
     'benchmarks/text_window_compare_support.cpp',
     'benchmarks/text_window_prototype.cpp',
+    'benchmarks/text_window_progressive_candidate.cpp',
+    'benchmarks/text_window_progressive_prototype.cpp',
     'benchmarks/text_window_visual_analysis.cpp',
     'benchmarks/text_window_visual_compare.cpp',
     'benchmarks/text_window_visual_prototype.cpp',

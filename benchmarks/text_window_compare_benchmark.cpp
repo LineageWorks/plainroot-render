@@ -359,6 +359,18 @@ int compare(const Scenario &scenario, std::size_t source_bytes,
           PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING,
           trailing_boundary_anchor.x, 100.0F, 100.0F, position_tolerance,
           source_bytes, scenario.name, "bidi-boundary");
+  const bool progressive_window_matches = compare_visual_window(
+      context.get(), &options, reference.get(), kDocumentBase, anchor_offset,
+      PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, anchor_x, 180.0F, 220.0F,
+      position_tolerance, source_bytes, scenario.name, position_name, true);
+  const bool progressive_boundary_matches =
+      !have_trailing_boundary_anchor ||
+      compare_visual_window(
+          context.get(), &options, reference.get(), kDocumentBase,
+          static_cast<std::uint32_t>(trailing_boundary_anchor.offset),
+          PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING,
+          trailing_boundary_anchor.x, 100.0F, 100.0F, position_tolerance,
+          source_bytes, scenario.name, "progressive-bidi-boundary", true);
 
   std::cout << "scenario=" << scenario.name << " mode=logical-range-compare"
             << " range_selection=logical-bytes"
@@ -394,7 +406,8 @@ int compare(const Scenario &scenario, std::size_t source_bytes,
             << " caret_equivalent=" << (carets_match ? "yes" : "no")
             << " caret_mismatch=" << caret_mismatch << '\n';
   return glyphs_match && carets_match && visual_window_matches &&
-                 visual_boundary_matches
+                 visual_boundary_matches && progressive_window_matches &&
+                 progressive_boundary_matches
              ? 0
              : 1;
 }

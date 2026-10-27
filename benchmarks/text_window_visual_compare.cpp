@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace plainroot::render::prototype::benchmark {
@@ -18,11 +19,32 @@ bool compare_visual_window(
     std::uint32_t anchor_offset, std::uint32_t anchor_affinity, float anchor_x,
     float extent_before, float extent_after, float position_tolerance,
     std::size_t source_bytes, std::string_view scenario_name,
-    std::string_view position_name) {
-  auto window = plainroot::render::prototype::shape_visual_window(
-      context, options, document_base, document_base + anchor_offset,
-      anchor_affinity, extent_before, extent_after, kOutputBudget,
-      kParagraphScratchBudget);
+    std::string_view position_name, bool progressive) {
+  plainroot::render::prototype::ProgressiveWindowResult progressive_result;
+  plainroot::render::prototype::VisualWindowResult window;
+  if (progressive) {
+    progressive_result =
+        plainroot::render::prototype::shape_progressive_visual_window(
+            context, options, document_base,
+            static_cast<std::size_t>(document_base + anchor_offset),
+            anchor_affinity, extent_before, extent_after, kOutputBudget,
+            kParagraphScratchBudget, kProgressiveShapingWorkBudget);
+    if (progressive_result.window.status == Status::unsupported_visual_runs) {
+      std::cout << "scenario=" << scenario_name
+                << " mode=progressive-window-compare"
+                << " source_bytes=" << source_bytes
+                << " position=" << position_name
+                << " fallback=unsupported-visual-runs"
+                << " equivalent=not-attempted\n";
+      return true;
+    }
+    window = std::move(progressive_result.window);
+  } else {
+    window = plainroot::render::prototype::shape_visual_window(
+        context, options, document_base, document_base + anchor_offset,
+        anchor_affinity, extent_before, extent_after, kOutputBudget,
+        kParagraphScratchBudget);
+  }
   if (window.status != Status::ok) {
     std::cerr << "visual-window prototype failed with status "
               << static_cast<int>(window.status)
@@ -172,20 +194,39 @@ bool compare_visual_window(
               << document_base + anchor_offset
               << " affinity=" << anchor_affinity << '\n';
 
-  std::cout << "scenario=" << scenario_name << " mode=visual-window-compare"
+  std::cout << "scenario=" << scenario_name << " mode="
+            << (progressive ? "progressive-window-compare"
+                            : "visual-window-compare")
             << " source_bytes=" << source_bytes << " position=" << position_name
             << " anchor_offset=" << anchor_offset
             << " anchor_affinity=" << anchor_affinity
             << " requested_before=" << extent_before
             << " requested_after=" << extent_after
+            << " paragraph_decode_ms=" << window.paragraph_decode_ms
+            << " bidi_itemization_ms=" << window.bidi_itemization_ms
             << " actual_left=" << window.actual_visual_left
-            << " actual_right=" << window.actual_visual_right
-            << " full_run_shaping_ms=" << window.full_run_shaping_ms
-            << " selection_ms=" << window.visual_selection_ms
-            << " subset_shaping_ms=" << window.item_shaping_ms
-            << " composition_ms=" << window.composition_ms
-            << " caret_map_ms=" << window.caret_map_ms
-            << " scratch_bytes=" << window.paragraph_scratch_bytes_estimate
+            << " actual_right=" << window.actual_visual_right;
+  if (progressive) {
+    std::cout << " progressive_shaping_ms="
+              << progressive_result.progressive_shaping_ms
+              << " progressive_window_ms="
+              << progressive_result.progressive_window_ms
+              << " shaped_source_bytes="
+              << progressive_result.shaped_source_bytes
+              << " expansion_iterations="
+              << progressive_result.expansion_iterations
+              << " stabilized_before_full_run="
+              << (progressive_result.stabilized_before_full_run ? "yes" : "no")
+              << " shaped_full_run="
+              << (progressive_result.shaped_full_run ? "yes" : "no");
+  } else {
+    std::cout << " full_run_shaping_ms=" << window.full_run_shaping_ms
+              << " selection_ms=" << window.visual_selection_ms
+              << " subset_shaping_ms=" << window.item_shaping_ms
+              << " composition_ms=" << window.composition_ms
+              << " caret_map_ms=" << window.caret_map_ms;
+  }
+  std::cout << " scratch_bytes=" << window.paragraph_scratch_bytes_estimate
             << " output_bytes=" << window.output_bytes_estimate
             << " fragments=" << window.fragments.size()
             << " expected_glyphs=" << expected_glyphs

@@ -378,6 +378,7 @@ shape_visual_window(const plainroot_render_text_context *context,
     }
 
     const auto caret_started = Clock::now();
+    constexpr float caret_extent_tolerance = 0.1F;
     for (const auto &profile : profiles) {
       for (const auto &source : profile.carets) {
         const float paragraph_x = profile.visual_left + source.x;
@@ -386,7 +387,8 @@ shape_visual_window(const plainroot_render_text_context *context,
           result.fragments.clear();
           return result;
         }
-        if (paragraph_x < actual_left || paragraph_x > actual_right)
+        if (paragraph_x < actual_left - caret_extent_tolerance ||
+            paragraph_x > actual_right + caret_extent_tolerance)
           continue;
         if (result.carets.size() >=
             (output_budget_bytes - retained) / sizeof(VisualCaret)) {

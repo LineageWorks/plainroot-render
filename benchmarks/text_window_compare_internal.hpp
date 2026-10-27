@@ -54,6 +54,7 @@ struct Caret final {
 
 inline constexpr std::size_t kOutputBudget = 1024 * 1024;
 inline constexpr std::size_t kParagraphScratchBudget = 64 * 1024 * 1024;
+inline constexpr std::size_t kProgressiveShapingWorkBudget = 8 * 1024 * 1024;
 inline constexpr double kFloatTolerance = 0.1;
 
 bool parse_size(std::string_view text, std::size_t *value);
@@ -85,7 +86,7 @@ bool compare_visual_window(
     std::uint32_t anchor_offset, std::uint32_t anchor_affinity, float anchor_x,
     float extent_before, float extent_after, float position_tolerance,
     std::size_t source_bytes, std::string_view scenario_name,
-    std::string_view position_name);
+    std::string_view position_name, bool progressive = false);
 
 } // namespace plainroot::render::prototype::benchmark
 
