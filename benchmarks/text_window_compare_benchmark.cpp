@@ -1,21 +1,12 @@
-#include "text_window_prototype.hpp"
-
-#include <plainroot/render/text.h>
+#include "text_window_compare_internal.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <limits>
-#include <memory>
 #include <string>
-#include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace {
@@ -23,196 +14,7 @@ using Clock = std::chrono::steady_clock;
 using plainroot::render::prototype::Fragment;
 using plainroot::render::prototype::Result;
 using plainroot::render::prototype::Status;
-
-struct ContextDeleter final {
-  void operator()(plainroot_render_text_context *context) const {
-    plainroot_render_text_context_destroy(context);
-  }
-};
-struct LayoutDeleter final {
-  void operator()(plainroot_render_text_layout *layout) const {
-    plainroot_render_text_layout_destroy(layout);
-  }
-};
-using Context = std::unique_ptr<plainroot_render_text_context, ContextDeleter>;
-using OwnedLayout =
-    std::unique_ptr<plainroot_render_text_layout, LayoutDeleter>;
-
-struct Scenario final {
-  std::string_view name;
-  std::string_view pattern;
-  std::uint32_t direction;
-  const char *language;
-};
-constexpr Scenario kScenarios[] = {
-    {"latin", "The quick brown fox jumps over the lazy dog. ",
-     PLAINROOT_RENDER_TEXT_LTR, "en"},
-    {"arabic-dense", "\xd8\xb4\xd9\x8e\xd9\x91", PLAINROOT_RENDER_TEXT_RTL,
-     "ar"},
-    {"mixed-rtl",
-     "\xd8\xb4\xd9\x8e \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d "
-     "Plainroot 123! ",
-     PLAINROOT_RENDER_TEXT_RTL, "ar"},
-};
-
-struct ExpectedGlyph final {
-  plainroot_render_text_glyph_v1 glyph{};
-  std::uint32_t paragraph_cluster = 0;
-};
-struct ActualGlyph final {
-  plainroot_render_text_glyph_v1 glyph{};
-  std::uint32_t paragraph_cluster = 0;
-};
-struct Caret final {
-  std::uint32_t offset = 0;
-  std::uint32_t affinity = 0;
-  float x = 0.0F;
-};
-
-constexpr std::size_t kOutputBudget = 1024 * 1024;
-constexpr std::size_t kParagraphScratchBudget = 64 * 1024 * 1024;
-constexpr double kFloatTolerance = 0.1;
-
-bool parse_size(std::string_view text, std::size_t *value) {
-  if (value == nullptr || text.empty())
-    return false;
-  const auto parsed =
-      std::from_chars(text.data(), text.data() + text.size(), *value);
-  return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
-}
-
-const Scenario *find_scenario(std::string_view name) {
-  for (const auto &scenario : kScenarios)
-    if (scenario.name == name)
-      return &scenario;
-  return nullptr;
-}
-
-std::vector<char> load_font() {
-  std::vector<std::string> paths;
-  if (const char *configured = std::getenv("PLAINROOT_RENDER_TEST_FONT"))
-    paths.emplace_back(configured);
-  paths.insert(paths.end(), {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                             "/usr/share/fonts/TTF/DejaVuSans.ttf",
-                             "/usr/local/share/fonts/DejaVuSans.ttf"});
-  for (const auto &path : paths) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-      continue;
-    std::vector<char> bytes{std::istreambuf_iterator<char>(input),
-                            std::istreambuf_iterator<char>()};
-    if (!bytes.empty())
-      return bytes;
-  }
-  return {};
-}
-
-Context create_context(const std::vector<char> &font_bytes) {
-  plainroot_render_text_context_options_v1 options{};
-  options.struct_size = sizeof(options);
-  options.font_data = font_bytes.data();
-  options.font_data_size = font_bytes.size();
-  return Context(plainroot_render_text_context_create_v1(&options));
-}
-
-bool query_glyph(const plainroot_render_text_layout *layout, std::size_t index,
-                 plainroot_render_text_glyph_v1 *glyph) {
-  glyph->struct_size = sizeof(*glyph);
-  return plainroot_render_text_layout_glyph_v1(layout, index, glyph) != 0;
-}
-
-bool collect_glyphs(const plainroot_render_text_layout *layout,
-                    std::uint32_t paragraph_first, std::uint32_t paragraph_last,
-                    std::vector<ExpectedGlyph> *glyphs) {
-  const auto count = plainroot_render_text_layout_glyph_count(layout);
-  glyphs->clear();
-  glyphs->reserve(count);
-  for (std::size_t index = 0; index < count; ++index) {
-    ExpectedGlyph item;
-    if (!query_glyph(layout, index, &item.glyph))
-      return false;
-    item.paragraph_cluster = item.glyph.cluster;
-    if (item.paragraph_cluster >= paragraph_first &&
-        item.paragraph_cluster < paragraph_last)
-      glyphs->push_back(item);
-  }
-  return true;
-}
-
-bool nearly_equal(float left, float right) {
-  return std::abs(static_cast<double>(left) - right) <= kFloatTolerance;
-}
-
-float coordinate_precision(float width) {
-  const float next =
-      std::nextafter(width, std::numeric_limits<float>::infinity());
-  return std::max(static_cast<float>(kFloatTolerance), 2.0F * (next - width));
-}
-
-bool same_shape(const plainroot_render_text_glyph_v1 &expected,
-                const plainroot_render_text_glyph_v1 &actual, float x_delta,
-                float position_tolerance) {
-  return expected.glyph_id == actual.glyph_id &&
-         expected.cluster == actual.cluster &&
-         std::abs(static_cast<double>(expected.x) -
-                  (static_cast<double>(actual.x) + x_delta)) <=
-             position_tolerance &&
-         nearly_equal(expected.y, actual.y) &&
-         nearly_equal(expected.advance_x, actual.advance_x) &&
-         nearly_equal(expected.advance_y, actual.advance_y);
-}
-
-bool caret_stops(const plainroot_render_text_layout *layout,
-                 std::uint32_t byte_base, std::uint32_t first,
-                 std::uint32_t last, float x_delta, bool apply_delta,
-                 std::vector<Caret> *stops) {
-  const std::size_t count =
-      plainroot_render_text_layout_caret_stop_count_v1(layout);
-  for (std::size_t index = 0; index < count; ++index) {
-    plainroot_render_text_caret_stop_v1 stop{};
-    stop.struct_size = sizeof(stop);
-    if (!plainroot_render_text_layout_caret_stop_v1(layout, index, &stop))
-      return false;
-    if (stop.utf8_offset < first || stop.utf8_offset > last)
-      continue;
-    stops->push_back({byte_base + stop.utf8_offset, stop.affinity,
-                      stop.x + (apply_delta ? x_delta : 0.0F)});
-  }
-  return true;
-}
-
-bool caret_less(const Caret &left, const Caret &right) {
-  if (left.offset != right.offset)
-    return left.offset < right.offset;
-  if (left.affinity != right.affinity)
-    return left.affinity < right.affinity;
-  return left.x < right.x;
-}
-
-void coalesce_float_duplicate_stops(std::vector<Caret> *stops,
-                                    float position_tolerance) {
-  std::sort(stops->begin(), stops->end(),
-            [](const Caret &left, const Caret &right) {
-              if (left.offset != right.offset)
-                return left.offset < right.offset;
-              if (left.x != right.x)
-                return left.x < right.x;
-              return left.affinity < right.affinity;
-            });
-  std::vector<Caret> unique;
-  unique.reserve(stops->size());
-  for (const auto &stop : *stops) {
-    if (!unique.empty() && unique.back().offset == stop.offset &&
-        std::abs(unique.back().x - stop.x) <= position_tolerance) {
-      if (stop.affinity == PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING)
-        unique.back().affinity = stop.affinity;
-      continue;
-    }
-    unique.push_back(stop);
-  }
-  *stops = std::move(unique);
-  std::sort(stops->begin(), stops->end(), caret_less);
-}
+using namespace plainroot::render::prototype::benchmark;
 
 int compare(const Scenario &scenario, std::size_t source_bytes,
             std::size_t visible_bytes, std::string_view position_name) {
@@ -444,6 +246,28 @@ int compare(const Scenario &scenario, std::size_t source_bytes,
               << anchor_offset << '\n';
     return 1;
   }
+  bool have_trailing_boundary_anchor = false;
+  Caret trailing_boundary_anchor{};
+  std::uint64_t nearest_boundary_distance =
+      std::numeric_limits<std::uint64_t>::max();
+  for (const auto &leading : expected_carets) {
+    if (leading.affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING)
+      continue;
+    for (const auto &trailing : expected_carets) {
+      if (trailing.offset != leading.offset ||
+          trailing.affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING ||
+          std::abs(leading.x - trailing.x) <= position_tolerance)
+        continue;
+      const auto distance = leading.offset > anchor_offset
+                                ? leading.offset - anchor_offset
+                                : anchor_offset - leading.offset;
+      if (distance < nearest_boundary_distance) {
+        nearest_boundary_distance = distance;
+        trailing_boundary_anchor = trailing;
+        have_trailing_boundary_anchor = true;
+      }
+    }
+  }
   const float anchor_x = anchor_stop->x;
   for (auto &stop : expected_carets)
     stop.x -= anchor_x;
@@ -523,6 +347,19 @@ int compare(const Scenario &scenario, std::size_t source_bytes,
     dump("window", actual_carets);
   }
 
+  const bool visual_window_matches = compare_visual_window(
+      context.get(), &options, reference.get(), kDocumentBase, anchor_offset,
+      PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, anchor_x, 180.0F, 220.0F,
+      position_tolerance, source_bytes, scenario.name, position_name);
+  const bool visual_boundary_matches =
+      !have_trailing_boundary_anchor ||
+      compare_visual_window(
+          context.get(), &options, reference.get(), kDocumentBase,
+          static_cast<std::uint32_t>(trailing_boundary_anchor.offset),
+          PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING,
+          trailing_boundary_anchor.x, 100.0F, 100.0F, position_tolerance,
+          source_bytes, scenario.name, "bidi-boundary");
+
   std::cout << "scenario=" << scenario.name << " mode=logical-range-compare"
             << " range_selection=logical-bytes"
             << " fragment_origin=reference-aligned"
@@ -556,7 +393,10 @@ int compare(const Scenario &scenario, std::size_t source_bytes,
             << " window_carets=" << actual_carets.size()
             << " caret_equivalent=" << (carets_match ? "yes" : "no")
             << " caret_mismatch=" << caret_mismatch << '\n';
-  return glyphs_match && carets_match ? 0 : 1;
+  return glyphs_match && carets_match && visual_window_matches &&
+                 visual_boundary_matches
+             ? 0
+             : 1;
 }
 } // namespace
 
@@ -564,15 +404,20 @@ int main(int argc, char **argv) {
   if (argc != 5) {
     std::cerr << "usage: " << argv[0]
               << " SCENARIO SOURCE_BYTES VISIBLE_BYTES head|middle|tail\n"
-                 "scenarios: latin arabic-dense mixed-rtl\n";
+                 "scenarios: latin latin-ligature arabic-dense "
+                 "arabic-ligature mixed-rtl mixed-brackets bidi-isolates "
+                 "emoji-zwj\n";
     return 2;
   }
-  const Scenario *scenario = nullptr;
+  const plainroot::render::prototype::benchmark::Scenario *scenario = nullptr;
   std::size_t source_bytes = 0;
   std::size_t visible_bytes = 0;
-  if ((scenario = find_scenario(argv[1])) == nullptr ||
-      !parse_size(argv[2], &source_bytes) ||
-      !parse_size(argv[3], &visible_bytes)) {
+  if ((scenario = plainroot::render::prototype::benchmark::find_scenario(
+           argv[1])) == nullptr ||
+      !plainroot::render::prototype::benchmark::parse_size(argv[2],
+                                                           &source_bytes) ||
+      !plainroot::render::prototype::benchmark::parse_size(argv[3],
+                                                           &visible_bytes)) {
     std::cerr << "invalid scenario or byte count\n";
     return 2;
   }

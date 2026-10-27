@@ -37,6 +37,12 @@ struct Fragment final {
   Layout layout;
 };
 
+struct VisualCaret final {
+  std::uint64_t document_byte_offset = 0;
+  std::uint32_t affinity = PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING;
+  float x = 0.0F;
+};
+
 struct Result final {
   Status status = Status::invalid_request;
   double paragraph_decode_ms = 0.0;
@@ -49,6 +55,26 @@ struct Result final {
   std::vector<Fragment> fragments;
 };
 
+struct VisualWindowResult final {
+  Status status = Status::invalid_request;
+  double paragraph_decode_ms = 0.0;
+  double bidi_itemization_ms = 0.0;
+  double full_run_shaping_ms = 0.0;
+  double visual_selection_ms = 0.0;
+  double item_shaping_ms = 0.0;
+  double composition_ms = 0.0;
+  double caret_map_ms = 0.0;
+  std::size_t paragraph_scratch_bytes_estimate = 0;
+  std::size_t output_bytes_estimate = 0;
+  std::size_t glyph_count = 0;
+  std::uint64_t anchor_document_byte_offset = 0;
+  std::uint32_t anchor_affinity = PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING;
+  float actual_visual_left = 0.0F;
+  float actual_visual_right = 0.0F;
+  std::vector<Fragment> fragments;
+  std::vector<VisualCaret> carets;
+};
+
 /* Benchmark-only prototype: resolve the complete paragraph, then shape the
  * intersections of a logical byte window with its bidi/script runs. Each
  * returned fragment owns only the selected item text and glyphs. This does
@@ -58,6 +84,22 @@ shape_logical_range(const plainroot_render_text_context *context,
                     const plainroot_render_text_layout_options_v1 *options,
                     std::uint64_t document_byte_base, std::size_t range_start,
                     std::size_t range_end, std::size_t output_budget_bytes,
+                    std::size_t paragraph_scratch_budget_bytes);
+
+/* Benchmark-only visual-window prototype. Full bidi/script runs are shaped
+ * one at a time to determine visual extents and the requested offset+affinity
+ * anchor. Only complete HarfBuzz clusters intersecting those extents are
+ * reshaped and retained. Fragments contain glyph output; the result-level
+ * caret map preserves paragraph bidi affinity at clipped fragment edges.
+ * Returned glyph and caret x coordinates share a local frame with the
+ * requested anchor at x=0. */
+VisualWindowResult
+shape_visual_window(const plainroot_render_text_context *context,
+                    const plainroot_render_text_layout_options_v1 *options,
+                    std::uint64_t document_byte_base,
+                    std::size_t anchor_byte_offset,
+                    std::uint32_t anchor_affinity, float extent_before,
+                    float extent_after, std::size_t output_budget_bytes,
                     std::size_t paragraph_scratch_budget_bytes);
 
 } // namespace plainroot::render::prototype

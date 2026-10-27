@@ -1,4 +1,5 @@
 #include "text_window_prototype.hpp"
+#include "text_window_internal.hpp"
 
 #include "text_internal.hpp"
 
@@ -15,26 +16,10 @@
 #include <utility>
 
 namespace plainroot::render::prototype {
-namespace {
+namespace detail {
 using Clock = std::chrono::steady_clock;
 using HbFont = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
 using HbBuffer = std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>;
-
-struct Codepoint final {
-  FriBidiChar value = 0;
-  std::size_t byte_start = 0;
-  std::size_t byte_length = 0;
-};
-
-struct Run final {
-  std::size_t first = 0;
-  std::size_t end = 0;
-  std::size_t byte_start = 0;
-  std::size_t byte_end = 0;
-  FriBidiStrIndex visual_first = 0;
-  std::uint32_t direction = PLAINROOT_RENDER_TEXT_LTR;
-  std::uint32_t script_tag = 0;
-};
 
 bool decode_utf8(const char *text, std::size_t length,
                  std::vector<Codepoint> *codepoints,
@@ -88,7 +73,7 @@ bool decode_utf8(const char *text, std::size_t length,
   return true;
 }
 
-std::uint32_t script_tag_for(hb_script_t script) {
+static std::uint32_t script_tag_for(hb_script_t script) {
   if (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED ||
       script == HB_SCRIPT_UNKNOWN)
     return 0;
@@ -310,7 +295,8 @@ Layout shape_item(const plainroot_render_text_context *context,
   metrics.ink_height = static_cast<float>(ink_bottom - ink_top);
   return Layout(layout.release());
 }
-} // namespace
+} // namespace detail
+using namespace detail;
 
 Result
 shape_logical_range(const plainroot_render_text_context *context,

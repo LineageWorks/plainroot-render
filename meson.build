@@ -97,10 +97,14 @@ if get_option('build_text_benchmark')
   executable(
     'plainroot-render-text-window-compare-benchmark',
     'benchmarks/text_window_compare_benchmark.cpp',
+    'benchmarks/text_window_compare_support.cpp',
     'benchmarks/text_window_prototype.cpp',
+    'benchmarks/text_window_visual_analysis.cpp',
+    'benchmarks/text_window_visual_compare.cpp',
+    'benchmarks/text_window_visual_prototype.cpp',
     dependencies: declare_dependency(
       link_with: render_library,
-      dependencies: [harfbuzz_dep, fribidi_dep],
+      dependencies: [harfbuzz_dep, fribidi_dep, icu_dep, icu_uc_dep],
       include_directories: include_directories('include', 'src', 'benchmarks'),
     ),
     install: false,

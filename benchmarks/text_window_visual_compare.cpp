@@ -1,0 +1,199 @@
+#include "text_window_compare_internal.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <map>
+#include <set>
+#include <string_view>
+#include <vector>
+
+namespace plainroot::render::prototype::benchmark {
+using plainroot::render::prototype::Status;
+
+bool compare_visual_window(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    const plainroot_render_text_layout *reference, std::uint64_t document_base,
+    std::uint32_t anchor_offset, std::uint32_t anchor_affinity, float anchor_x,
+    float extent_before, float extent_after, float position_tolerance,
+    std::size_t source_bytes, std::string_view scenario_name,
+    std::string_view position_name) {
+  auto window = plainroot::render::prototype::shape_visual_window(
+      context, options, document_base, document_base + anchor_offset,
+      anchor_affinity, extent_before, extent_after, kOutputBudget,
+      kParagraphScratchBudget);
+  if (window.status != Status::ok) {
+    std::cerr << "visual-window prototype failed with status "
+              << static_cast<int>(window.status)
+              << " scratch=" << window.paragraph_scratch_bytes_estimate
+              << " output=" << window.output_bytes_estimate
+              << " fragments=" << window.fragments.size() << '\n';
+    return false;
+  }
+
+  const float wanted_left = anchor_x - extent_before;
+  const float wanted_right = anchor_x + extent_after;
+  std::map<std::uint32_t, std::pair<float, float>> reference_clusters;
+  const std::size_t reference_glyph_count =
+      plainroot_render_text_layout_glyph_count(reference);
+  for (std::size_t index = 0; index < reference_glyph_count; ++index) {
+    plainroot_render_text_glyph_v1 glyph{};
+    if (!query_glyph(reference, index, &glyph))
+      return false;
+    const float end = glyph.x + glyph.advance_x;
+    const float left = std::min(glyph.x, end);
+    const float right = std::max(glyph.x, end);
+    auto [entry, inserted] =
+        reference_clusters.try_emplace(glyph.cluster, std::pair{left, right});
+    if (!inserted) {
+      entry->second.first = std::min(entry->second.first, left);
+      entry->second.second = std::max(entry->second.second, right);
+    }
+  }
+  std::set<std::uint32_t> expected_clusters;
+  for (const auto &[cluster, extent] : reference_clusters)
+    if (extent.second >= wanted_left && extent.first <= wanted_right)
+      expected_clusters.insert(cluster);
+
+  std::set<std::uint32_t> actual_clusters;
+  std::vector<Caret> expected_carets;
+  std::vector<Caret> actual_carets;
+  std::size_t expected_glyphs = 0;
+  std::size_t actual_glyphs = 0;
+  bool equivalent = true;
+  for (const auto &fragment : window.fragments) {
+    const auto first = static_cast<std::uint32_t>(fragment.document_byte_start -
+                                                  document_base);
+    const auto last =
+        static_cast<std::uint32_t>(fragment.document_byte_end - document_base);
+    std::vector<ExpectedGlyph> expected;
+    if (!collect_glyphs(reference, first, last, &expected)) {
+      return false;
+    }
+    const std::size_t actual_count =
+        plainroot_render_text_layout_glyph_count(fragment.layout.get());
+    if (expected.size() != actual_count)
+      equivalent = false;
+    expected_glyphs += expected.size();
+    actual_glyphs += actual_count;
+    for (const auto &item : expected)
+      actual_clusters.insert(item.paragraph_cluster);
+    for (std::size_t index = 0; index < actual_count; ++index) {
+      plainroot_render_text_glyph_v1 actual{};
+      if (!query_glyph(fragment.layout.get(), index, &actual))
+        return false;
+      const auto document_cluster = static_cast<std::uint32_t>(
+          fragment.document_byte_start - document_base + actual.cluster);
+      actual_clusters.insert(document_cluster);
+      if (index >= expected.size())
+        continue;
+      const auto &wanted = expected[index].glyph;
+      if (wanted.glyph_id != actual.glyph_id ||
+          wanted.cluster != document_cluster ||
+          std::abs(static_cast<double>(wanted.x - anchor_x) - actual.x) >
+              position_tolerance ||
+          !nearly_equal(wanted.y, actual.y) ||
+          !nearly_equal(wanted.advance_x, actual.advance_x) ||
+          !nearly_equal(wanted.advance_y, actual.advance_y))
+        equivalent = false;
+    }
+  }
+  equivalent = equivalent && actual_clusters == expected_clusters;
+  if (!caret_stops(reference, static_cast<std::uint32_t>(document_base), 0,
+                   options->utf8_length, 0.0F, false, &expected_carets))
+    return false;
+  for (const auto &stop : window.carets)
+    actual_carets.push_back({stop.document_byte_offset, stop.affinity, stop.x});
+  for (auto &stop : expected_carets)
+    stop.x -= anchor_x;
+  std::erase_if(expected_carets, [&](const Caret &stop) {
+    return stop.x < window.actual_visual_left - position_tolerance ||
+           stop.x > window.actual_visual_right + position_tolerance;
+  });
+  coalesce_float_duplicate_stops(&expected_carets, position_tolerance);
+  coalesce_float_duplicate_stops(&actual_carets, position_tolerance);
+  if (expected_carets.size() != actual_carets.size()) {
+    equivalent = false;
+    std::cerr << "visual caret count mismatch expected="
+              << expected_carets.size() << " actual=" << actual_carets.size()
+              << '\n';
+    for (const auto &expected : expected_carets) {
+      const auto found = std::find_if(
+          actual_carets.begin(), actual_carets.end(), [&](const Caret &actual) {
+            return expected.offset == actual.offset &&
+                   expected.affinity == actual.affinity &&
+                   std::abs(expected.x - actual.x) <= position_tolerance;
+          });
+      if (found == actual_carets.end())
+        std::cerr << "  missing actual for [" << expected.offset << ','
+                  << expected.affinity << ',' << expected.x << "]\n";
+    }
+    for (const auto &actual : actual_carets) {
+      const auto found = std::find_if(
+          expected_carets.begin(), expected_carets.end(),
+          [&](const Caret &expected) {
+            return expected.offset == actual.offset &&
+                   expected.affinity == actual.affinity &&
+                   std::abs(expected.x - actual.x) <= position_tolerance;
+          });
+      if (found == expected_carets.end())
+        std::cerr << "  unexpected actual [" << actual.offset << ','
+                  << actual.affinity << ',' << actual.x << "]\n";
+    }
+  } else {
+    for (std::size_t index = 0; index < expected_carets.size(); ++index) {
+      const auto &expected = expected_carets[index];
+      const auto &actual = actual_carets[index];
+      if (expected.offset != actual.offset ||
+          expected.affinity != actual.affinity ||
+          std::abs(static_cast<double>(expected.x) - actual.x) >
+              position_tolerance) {
+        equivalent = false;
+        std::cerr << "visual caret mismatch index=" << index << " expected=["
+                  << expected.offset << ',' << expected.affinity << ','
+                  << expected.x << "] actual=[" << actual.offset << ','
+                  << actual.affinity << ',' << actual.x << "]\n";
+        break;
+      }
+    }
+  }
+  const auto anchor_found =
+      std::find_if(actual_carets.begin(), actual_carets.end(),
+                   [document_base, anchor_offset, anchor_affinity,
+                    position_tolerance](const Caret &stop) {
+                     return stop.offset == document_base + anchor_offset &&
+                            stop.affinity == anchor_affinity &&
+                            std::abs(stop.x) <= position_tolerance;
+                   });
+  equivalent = equivalent && anchor_found != actual_carets.end();
+  if (anchor_found == actual_carets.end())
+    std::cerr << "visual window omitted anchor stop at "
+              << document_base + anchor_offset
+              << " affinity=" << anchor_affinity << '\n';
+
+  std::cout << "scenario=" << scenario_name << " mode=visual-window-compare"
+            << " source_bytes=" << source_bytes << " position=" << position_name
+            << " anchor_offset=" << anchor_offset
+            << " anchor_affinity=" << anchor_affinity
+            << " requested_before=" << extent_before
+            << " requested_after=" << extent_after
+            << " actual_left=" << window.actual_visual_left
+            << " actual_right=" << window.actual_visual_right
+            << " full_run_shaping_ms=" << window.full_run_shaping_ms
+            << " selection_ms=" << window.visual_selection_ms
+            << " subset_shaping_ms=" << window.item_shaping_ms
+            << " composition_ms=" << window.composition_ms
+            << " caret_map_ms=" << window.caret_map_ms
+            << " scratch_bytes=" << window.paragraph_scratch_bytes_estimate
+            << " output_bytes=" << window.output_bytes_estimate
+            << " fragments=" << window.fragments.size()
+            << " expected_glyphs=" << expected_glyphs
+            << " actual_glyphs=" << actual_glyphs << " clusters_match="
+            << (actual_clusters == expected_clusters ? "yes" : "no")
+            << " caret_stops=" << actual_carets.size()
+            << " equivalent=" << (equivalent ? "yes" : "no") << '\n';
+  return equivalent;
+}
+
+} // namespace plainroot::render::prototype::benchmark
