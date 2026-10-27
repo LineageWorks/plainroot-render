@@ -293,6 +293,7 @@ static plainroot_render_text_layout* create_shaped_layout(
           -static_cast<double>(positions[i].y_advance) * scale);
       layout->glyphs.push_back(glyph);
       layout->glyph_font_indices.push_back(0);
+      layout->glyph_directions.push_back(options->direction);
 
       hb_glyph_extents_t ink{};
       if (hb_font_get_glyph_extents(font.get(), glyph.glyph_id, &ink) &&
@@ -503,11 +504,15 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
           [](const auto& glyph) { return glyph.advance_x < 0.0F; });
       const float run_shift =
           visual_x + (negative_rtl_advances ? run_width : 0.0F);
-      for (auto glyph : shaped->glyphs) {
+      for (size_t glyph_index = 0; glyph_index < shaped->glyphs.size();
+           ++glyph_index) {
+        auto glyph = shaped->glyphs[glyph_index];
         glyph.cluster += static_cast<uint32_t>(byte_start);
         glyph.x += run_shift;
         layout->glyphs.push_back(glyph);
         layout->glyph_font_indices.push_back(run.font_index);
+        layout->glyph_directions.push_back(
+            shaped->glyph_directions[glyph_index]);
       }
       if (shaped->metrics.ink_width > 0.0F &&
           shaped->metrics.ink_height > 0.0F) {

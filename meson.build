@@ -1,7 +1,7 @@
 project(
   'plainroot-render',
   'cpp',
-  version: '0.6.0',
+  version: '0.7.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -14,14 +14,17 @@ project(
 
 harfbuzz_dep = dependency('harfbuzz', version: '>= 2.8.2')
 fribidi_dep = dependency('fribidi', version: '>= 1.0.0')
+icu_dep = dependency('icu-i18n', version: '>= 60.0')
+icu_uc_dep = dependency('icu-uc', version: '>= 60.0')
 
 render_library = library(
   'plainroot-render',
   'src/render.cpp',
   'src/text.cpp',
   'src/text_layout.cpp',
+  'src/text_caret.cpp',
   'src/text_paragraph.cpp',
-  dependencies: [harfbuzz_dep, fribidi_dep],
+  dependencies: [harfbuzz_dep, fribidi_dep, icu_dep, icu_uc_dep],
   include_directories: include_directories('include'),
   cpp_args: ['-DPLAINROOT_RENDER_BUILD', '-fvisibility-inlines-hidden'],
   version: meson.project_version(),

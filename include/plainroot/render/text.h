@@ -134,6 +134,22 @@ typedef struct plainroot_render_text_metrics_v1 {
   float ink_height;
 } plainroot_render_text_metrics_v1;
 
+/* A logical UTF-8 grapheme boundary at a visual x coordinate. LEADING is the
+ * side before the grapheme beginning at utf8_offset; TRAILING is the side
+ * after the grapheme ending there. At a bidirectional boundary, both stops
+ * are retained when the same byte offset has two visual positions. */
+typedef enum plainroot_render_text_caret_affinity_v1 {
+  PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING = 1,
+  PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING = 2,
+} plainroot_render_text_caret_affinity_v1;
+
+typedef struct plainroot_render_text_caret_stop_v1 {
+  uint32_t struct_size;
+  uint32_t utf8_offset;
+  uint32_t affinity;
+  float x;
+} plainroot_render_text_caret_stop_v1;
+
 /* One source run in a paragraph. Runs are shaped independently, so callers
  * can apply styles and links to run boundaries without leaking those concepts
  * into the renderer. The paragraph layout places their shaped fragments on
@@ -270,6 +286,19 @@ PLAINROOT_RENDER_API int plainroot_render_text_layout_font_v2(
 /* Returns borrowed text (also NUL terminated), optionally setting byte length. */
 PLAINROOT_RENDER_API const char *plainroot_render_text_layout_utf8(
     const plainroot_render_text_layout *layout, uint32_t *length);
+/* Caret stops are ordered visually from left to right. Ligature-internal
+ * positions use OpenType caret data when available and proportional positions
+ * otherwise. Hit-testing chooses the nearest stop; exact ties choose the first
+ * stop in visual order. */
+PLAINROOT_RENDER_API size_t
+plainroot_render_text_layout_caret_stop_count_v1(
+    const plainroot_render_text_layout *layout);
+PLAINROOT_RENDER_API int plainroot_render_text_layout_caret_stop_v1(
+    const plainroot_render_text_layout *layout, size_t index,
+    plainroot_render_text_caret_stop_v1 *stop);
+PLAINROOT_RENDER_API int plainroot_render_text_layout_hit_test_v1(
+    const plainroot_render_text_layout *layout, float x,
+    plainroot_render_text_caret_stop_v1 *stop);
 
 /* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
  * explicit line feeds, then resolve visual fragment order with the Unicode

@@ -6,8 +6,15 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
+
+struct plainroot_render_text_caret_stop_data {
+  uint32_t utf8_offset = 0;
+  uint32_t affinity = PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING;
+  float x = 0.0F;
+};
 
 struct plainroot_render_text_font_data {
   std::vector<char> bytes;
@@ -37,7 +44,11 @@ struct plainroot_render_text_layout {
   std::string text;
   std::vector<plainroot_render_text_glyph_v1> glyphs;
   std::vector<size_t> glyph_font_indices;
+  std::vector<uint32_t> glyph_directions;
   plainroot_render_text_metrics_v1 metrics{};
+  mutable std::once_flag caret_map_once;
+  mutable bool caret_map_ready = false;
+  mutable std::vector<plainroot_render_text_caret_stop_data> caret_stops;
 };
 
 struct plainroot_render_text_paragraph_layout {
@@ -66,3 +77,6 @@ struct plainroot_render_text_paragraph_layout {
       plainroot_render_text_layout_destroy(fragment.layout);
   }
 };
+
+bool plainroot_render_text_ensure_caret_map(
+    const plainroot_render_text_layout *layout) noexcept;
