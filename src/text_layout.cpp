@@ -14,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -576,45 +577,62 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v2(
                                                            &options->base);
     if (layout == nullptr) return nullptr;
 
-    struct ClusterBounds { float left, right; uint32_t id; size_t rightmost; };
-    std::vector<ClusterBounds> clusters;
-    clusters.reserve(layout->glyphs.size());
-    for (const auto& glyph : layout->glyphs) {
-      auto found = std::find_if(clusters.begin(), clusters.end(),
-          [&](const auto& item) { return item.id == glyph.cluster; });
-      const size_t glyph_index = static_cast<size_t>(&glyph - layout->glyphs.data());
-      if (found == clusters.end())
-        clusters.push_back({glyph.x, glyph.x, glyph.cluster, glyph_index});
-      else {
-        if (glyph.x < found->left) found->left = glyph.x;
-        if (glyph.x > found->right) {
-          found->right = glyph.x;
-          found->rightmost = glyph_index;
+    if (options->letter_spacing != 0.0F) {
+      struct ClusterBounds {
+        float left;
+        float right;
+        uint32_t id;
+        size_t rightmost;
+      };
+      std::vector<ClusterBounds> clusters;
+      clusters.reserve(layout->glyphs.size());
+      std::unordered_map<uint32_t, size_t> cluster_indices;
+      cluster_indices.reserve(layout->glyphs.size());
+      for (size_t glyph_index = 0; glyph_index < layout->glyphs.size();
+           ++glyph_index) {
+        const auto& glyph = layout->glyphs[glyph_index];
+        const auto [found, inserted] =
+            cluster_indices.try_emplace(glyph.cluster, clusters.size());
+        if (inserted) {
+          clusters.push_back(
+              {glyph.x, glyph.x, glyph.cluster, glyph_index});
+        } else {
+          auto& cluster = clusters[found->second];
+          if (glyph.x < cluster.left) cluster.left = glyph.x;
+          if (glyph.x > cluster.right) {
+            cluster.right = glyph.x;
+            cluster.rightmost = glyph_index;
+          }
         }
       }
-    }
-    std::sort(clusters.begin(), clusters.end(), [](const auto& left,
-                                                   const auto& right) {
-      return left.left < right.left;
-    });
-    if (clusters.size() > 1 && options->letter_spacing != 0.0F) {
-      std::vector<float> offsets(clusters.size());
-      for (size_t i = 0; i < clusters.size(); ++i)
-        offsets[i] = options->letter_spacing * static_cast<float>(i);
-      for (size_t i = 0; i < layout->glyphs.size(); ++i) {
-        const auto found = std::find_if(clusters.begin(), clusters.end(),
-            [&](const auto& item) { return item.id == layout->glyphs[i].cluster; });
-        if (found == clusters.end()) continue;
-        const size_t cluster_index = static_cast<size_t>(found - clusters.begin());
-        layout->glyphs[i].x += offsets[cluster_index];
+      std::sort(clusters.begin(), clusters.end(), [](const auto& left,
+                                                     const auto& right) {
+        return left.left < right.left;
+      });
+      if (clusters.size() > 1) {
+        cluster_indices.clear();
+        for (size_t cluster_index = 0; cluster_index < clusters.size();
+             ++cluster_index)
+          cluster_indices.emplace(clusters[cluster_index].id, cluster_index);
+
+        std::vector<float> offsets(clusters.size());
+        for (size_t i = 0; i < clusters.size(); ++i)
+          offsets[i] = options->letter_spacing * static_cast<float>(i);
+        for (auto& glyph : layout->glyphs) {
+          const auto found = cluster_indices.find(glyph.cluster);
+          if (found != cluster_indices.end())
+            glyph.x += offsets[found->second];
+        }
+        for (const auto& cluster : clusters) {
+          auto& glyph = layout->glyphs[cluster.rightmost];
+          glyph.advance_x += glyph.advance_x >= 0.0F
+              ? options->letter_spacing : -options->letter_spacing;
+        }
+        layout->metrics.advance_x = std::max(
+            0.0F, layout->metrics.advance_x +
+                      options->letter_spacing *
+                          static_cast<float>(clusters.size() - 1));
       }
-      for (const auto& cluster : clusters) {
-        auto& glyph = layout->glyphs[cluster.rightmost];
-        glyph.advance_x += glyph.advance_x >= 0.0F
-            ? options->letter_spacing : -options->letter_spacing;
-      }
-      layout->metrics.advance_x = std::max(0.0F, layout->metrics.advance_x +
-          options->letter_spacing * static_cast<float>(clusters.size() - 1));
     }
     if (options->line_height > 0.0F) {
       const float natural = layout->metrics.ascent + layout->metrics.descent;
