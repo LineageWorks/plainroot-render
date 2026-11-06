@@ -46,7 +46,36 @@ typedef enum plainroot_render_command_type_v2 {
   PLAINROOT_RENDER_COMMAND_POLYLINE = 13,
   PLAINROOT_RENDER_COMMAND_PUSH_LAYER = 14,
   PLAINROOT_RENDER_COMMAND_POP_LAYER = 15,
+  PLAINROOT_RENDER_COMMAND_PATH_FILL = 16,
+  PLAINROOT_RENDER_COMMAND_PATH_STROKE = 17,
 } plainroot_render_command_type_v2;
+
+typedef enum plainroot_render_path_verb_v2 {
+  PLAINROOT_RENDER_PATH_MOVE_TO = 1,
+  PLAINROOT_RENDER_PATH_LINE_TO = 2,
+  PLAINROOT_RENDER_PATH_QUADRATIC_TO = 3,
+  PLAINROOT_RENDER_PATH_CUBIC_TO = 4,
+  PLAINROOT_RENDER_PATH_CLOSE = 5,
+} plainroot_render_path_verb_v2;
+
+typedef enum plainroot_render_path_fill_rule_v2 {
+  PLAINROOT_RENDER_PATH_FILL_NONZERO = 1,
+  PLAINROOT_RENDER_PATH_FILL_EVEN_ODD = 2,
+} plainroot_render_path_fill_rule_v2;
+
+typedef enum plainroot_render_path_join_v2 {
+  PLAINROOT_RENDER_PATH_JOIN_MITER = 1,
+  PLAINROOT_RENDER_PATH_JOIN_BEVEL = 2,
+  PLAINROOT_RENDER_PATH_JOIN_ROUND = 3,
+} plainroot_render_path_join_v2;
+
+typedef enum plainroot_render_path_cap_v2 {
+  PLAINROOT_RENDER_PATH_CAP_BUTT = 1,
+  PLAINROOT_RENDER_PATH_CAP_SQUARE = 2,
+  PLAINROOT_RENDER_PATH_CAP_ROUND = 3,
+} plainroot_render_path_cap_v2;
+
+#define PLAINROOT_RENDER_MAX_PATH_SEGMENTS_V2 128u
 
 /* Input strings and spectrum arrays are copied by emit(). */
 typedef struct plainroot_render_command_v1 {
@@ -106,8 +135,20 @@ typedef struct plainroot_render_command_v1 {
  * clips receive accumulated translations; nested group opacity is composited
  * once per group, preserving overlap. Groups are target-local, must be
  * balanced, and are limited to 16 levels. CLEAR_COLOR is not valid inside a
- * group. Group commands have no image, text-layout, or spectrum payload. The
- * emit function copies spectrum data for all extended commands that use it. */
+ * group. PATH_FILL and PATH_STROKE use base.x/y as the path origin and
+ * base.width/height as local coordinate bounds. Their spectrum contains
+ * `bar_count` seven-double records [verb, x1, y1, x2, y2, x3, y3]. MOVE_TO
+ * and LINE_TO use x1/y1; QUADRATIC_TO uses control x1/y1 and endpoint x2/y2;
+ * CUBIC_TO uses controls x1/y1 and x2/y2 and endpoint x3/y3; CLOSE has no
+ * coordinates. Unused coordinates are zero. Fill closes open contours
+ * implicitly. Fill commands select NONZERO or EVEN_ODD in base.bar_channel.
+ * Stroke commands use base.corner_radius for width, base.bar_channel for the
+ * MITER/BEVEL/ROUND join, base.bar_gap for the BUTT/SQUARE/ROUND cap, and
+ * uv[0] for the miter limit in stroke widths; uv[1..3] are zero. Both
+ * commands support multiple contours, holes, and self-intersections. All
+ * coordinates, including control points, are within the local bounds. Each
+ * path is limited to 128 segments. The emit function copies spectrum data for
+ * all extended commands that use it. */
 typedef struct plainroot_render_command_v2 {
   uint32_t struct_size;
   plainroot_render_command_v1 base;

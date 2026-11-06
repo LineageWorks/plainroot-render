@@ -1,7 +1,7 @@
 project(
   'plainroot-render',
   'cpp',
-  version: '0.7.0',
+  version: '0.8.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -54,6 +54,14 @@ shape_command_tests = executable(
                                    include_directories: include_directories('include')),
 )
 test('render shape command validation', shape_command_tests)
+
+path_command_tests = executable(
+  'plainroot-render-path-command-tests',
+  'tests/path_commands_test.cpp',
+  dependencies: declare_dependency(link_with: render_library,
+                                   include_directories: include_directories('include')),
+)
+test('render path command validation and ownership', path_command_tests)
 
 text_bidi_tests = executable(
   'plainroot-render-text-bidi-tests',

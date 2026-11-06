@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -53,6 +55,96 @@ struct PolylinePoint {
   double y = 0.0;
   std::array<float, 4> color{};
 };
+
+enum class PathVerb : std::uint32_t {
+  move_to = PLAINROOT_RENDER_PATH_MOVE_TO,
+  line_to = PLAINROOT_RENDER_PATH_LINE_TO,
+  quadratic_to = PLAINROOT_RENDER_PATH_QUADRATIC_TO,
+  cubic_to = PLAINROOT_RENDER_PATH_CUBIC_TO,
+  close = PLAINROOT_RENDER_PATH_CLOSE,
+};
+
+struct PathSegment {
+  PathVerb verb = PathVerb::move_to;
+  // MOVE_TO/LINE_TO use [0..1], QUADRATIC_TO [0..3], CUBIC_TO [0..5].
+  // CLOSE leaves every coordinate zero.
+  std::array<double, 6> coordinates{};
+};
+
+enum class PathFillRule : std::uint32_t {
+  nonzero = PLAINROOT_RENDER_PATH_FILL_NONZERO,
+  even_odd = PLAINROOT_RENDER_PATH_FILL_EVEN_ODD,
+};
+
+enum class PathJoin : std::uint32_t {
+  miter = PLAINROOT_RENDER_PATH_JOIN_MITER,
+  bevel = PLAINROOT_RENDER_PATH_JOIN_BEVEL,
+  round = PLAINROOT_RENDER_PATH_JOIN_ROUND,
+};
+
+enum class PathCap : std::uint32_t {
+  butt = PLAINROOT_RENDER_PATH_CAP_BUTT,
+  square = PLAINROOT_RENDER_PATH_CAP_SQUARE,
+  round = PLAINROOT_RENDER_PATH_CAP_ROUND,
+};
+
+inline bool pack_path_segments(std::span<const PathSegment> segments,
+                               std::vector<double>* packed) {
+  if (packed == nullptr || segments.size() < 2 ||
+      segments.size() > PLAINROOT_RENDER_MAX_PATH_SEGMENTS_V2)
+    return false;
+  packed->resize(segments.size() * 7);
+  for (std::size_t index = 0; index < segments.size(); ++index) {
+    const auto offset = index * 7;
+    (*packed)[offset] = static_cast<std::uint32_t>(segments[index].verb);
+    std::copy(segments[index].coordinates.begin(),
+              segments[index].coordinates.end(), packed->begin() + offset + 1);
+  }
+  return true;
+}
+
+inline bool make_path_fill(const Command& common,
+                           std::span<const PathSegment> segments,
+                           PathFillRule rule, CommandV2* output,
+                           std::vector<double>& packed_segments) {
+  if (output == nullptr ||
+      !pack_path_segments(segments, &packed_segments))
+    return false;
+  *output = {};
+  output->struct_size = sizeof(*output);
+  output->base = common;
+  output->base.struct_size = sizeof(output->base);
+  output->base.type = PLAINROOT_RENDER_COMMAND_PATH_FILL;
+  output->base.bar_channel = static_cast<std::uint32_t>(rule);
+  output->base.bar_count = static_cast<std::uint32_t>(segments.size());
+  output->base.spectrum = packed_segments.data();
+  output->base.spectrum_count = static_cast<std::uint32_t>(packed_segments.size());
+  return true;
+}
+
+inline bool make_path_stroke(const Command& common,
+                             std::span<const PathSegment> segments,
+                             float stroke_width, PathJoin join, PathCap cap,
+                             float miter_limit, CommandV2* output,
+                             std::vector<double>& packed_segments) {
+  if (output == nullptr || !std::isfinite(stroke_width) || stroke_width <= 0.0F ||
+      !std::isfinite(miter_limit) || miter_limit < 1.0F || miter_limit > 10.0F ||
+      !pack_path_segments(segments, &packed_segments))
+    return false;
+  *output = {};
+  output->struct_size = sizeof(*output);
+  output->base = common;
+  output->base.struct_size = sizeof(output->base);
+  output->base.type = PLAINROOT_RENDER_COMMAND_PATH_STROKE;
+  output->base.corner_radius = stroke_width;
+  output->base.bar_channel = static_cast<std::uint32_t>(join);
+  output->base.bar_gap = static_cast<float>(cap);
+  output->base.bar_count = static_cast<std::uint32_t>(segments.size());
+  output->base.spectrum = packed_segments.data();
+  output->base.spectrum_count = static_cast<std::uint32_t>(packed_segments.size());
+  output->uv[0] = miter_limit;
+  return true;
+}
 
 inline bool make_convex_polygon(const Command& common,
                                 std::span<const Point> points,

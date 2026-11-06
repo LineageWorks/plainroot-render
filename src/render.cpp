@@ -177,6 +177,101 @@ bool valid_command(const plainroot_render_command_v1 &command) {
   return true;
 }
 
+bool valid_path_command(const plainroot_render_command_v2& command,
+                        bool fill) {
+  const auto& base = command.base;
+  if (command.image_id != 0 || command.layout != nullptr ||
+      base.text != nullptr ||
+      !finite_rect(base.x, base.y, base.width, base.height) ||
+      !std::isfinite(base.x + base.width) ||
+      !std::isfinite(base.y + base.height) ||
+      base.bar_count < 2 ||
+      base.bar_count > PLAINROOT_RENDER_MAX_PATH_SEGMENTS_V2 ||
+      base.spectrum == nullptr || base.spectrum_count != base.bar_count * 7 ||
+      (base.has_clip != 0 &&
+       !finite_rect(base.clip_x, base.clip_y, base.clip_width,
+                    base.clip_height)) ||
+      !std::all_of(std::begin(base.color), std::end(base.color),
+                   [](float value) {
+                     return std::isfinite(value) && value >= 0.0F &&
+                            value <= 1.0F;
+                   }))
+    return false;
+  if (fill) {
+    if ((base.bar_channel != PLAINROOT_RENDER_PATH_FILL_NONZERO &&
+         base.bar_channel != PLAINROOT_RENDER_PATH_FILL_EVEN_ODD) ||
+        base.corner_radius != 0.0F || base.bar_gap != 0.0F ||
+        std::any_of(std::begin(command.uv), std::end(command.uv),
+                    [](float value) { return value != 0.0F; }))
+      return false;
+  } else if (base.corner_radius <= 0.0F || base.corner_radius > 4096.0F ||
+             base.bar_channel < PLAINROOT_RENDER_PATH_JOIN_MITER ||
+             base.bar_channel > PLAINROOT_RENDER_PATH_JOIN_ROUND ||
+             base.bar_gap < static_cast<float>(PLAINROOT_RENDER_PATH_CAP_BUTT) ||
+             base.bar_gap > static_cast<float>(PLAINROOT_RENDER_PATH_CAP_ROUND) ||
+             std::floor(base.bar_gap) != base.bar_gap ||
+             !std::isfinite(command.uv[0]) || command.uv[0] < 1.0F ||
+             command.uv[0] > 10.0F || command.uv[1] != 0.0F ||
+             command.uv[2] != 0.0F || command.uv[3] != 0.0F) {
+    return false;
+  }
+
+  bool has_contour = false;
+  bool contour_has_segment = false;
+  bool contour_closed = false;
+  bool has_segment = false;
+  for (uint32_t index = 0; index < base.bar_count; ++index) {
+    const std::size_t offset = static_cast<std::size_t>(index) * 7;
+    const double verb_value = base.spectrum[offset];
+    if (!std::isfinite(verb_value) || std::floor(verb_value) != verb_value ||
+        verb_value < static_cast<double>(PLAINROOT_RENDER_PATH_MOVE_TO) ||
+        verb_value > static_cast<double>(PLAINROOT_RENDER_PATH_CLOSE))
+      return false;
+    const auto verb = static_cast<uint32_t>(verb_value);
+    std::array<double, 6> values{};
+    std::copy_n(base.spectrum + offset + 1, values.size(), values.begin());
+    if (!std::all_of(values.begin(), values.end(),
+                     [](double value) { return std::isfinite(value); }))
+      return false;
+    std::size_t used_coordinates = 0;
+    if (verb == PLAINROOT_RENDER_PATH_MOVE_TO ||
+        verb == PLAINROOT_RENDER_PATH_LINE_TO) {
+      used_coordinates = 2;
+    } else if (verb == PLAINROOT_RENDER_PATH_QUADRATIC_TO) {
+      used_coordinates = 4;
+    } else if (verb == PLAINROOT_RENDER_PATH_CUBIC_TO) {
+      used_coordinates = 6;
+    }
+    for (std::size_t coordinate = used_coordinates;
+         coordinate < values.size(); ++coordinate)
+      if (values[coordinate] != 0.0) return false;
+    for (std::size_t coordinate = 0; coordinate < used_coordinates;
+         coordinate += 2) {
+      if (values[coordinate] < 0.0 || values[coordinate] > base.width ||
+          values[coordinate + 1] < 0.0 ||
+          values[coordinate + 1] > base.height)
+        return false;
+    }
+
+    if (verb == PLAINROOT_RENDER_PATH_MOVE_TO) {
+      if (has_contour && !contour_has_segment) return false;
+      has_contour = true;
+      contour_has_segment = false;
+      contour_closed = false;
+      continue;
+    }
+    if (!has_contour || contour_closed) return false;
+    if (verb == PLAINROOT_RENDER_PATH_CLOSE) {
+      if (!contour_has_segment) return false;
+      contour_closed = true;
+      continue;
+    }
+    contour_has_segment = true;
+    has_segment = true;
+  }
+  return has_segment && (!has_contour || contour_has_segment);
+}
+
 bool valid_command_v2(const plainroot_render_command_v2& command) {
   if (command.struct_size < sizeof(command) ||
       command.base.struct_size < sizeof(command.base)) return false;
@@ -232,6 +327,10 @@ bool valid_command_v2(const plainroot_render_command_v2& command) {
   if (command.base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON)
     return command.image_id == 0 && command.layout == nullptr &&
            valid_convex_polygon(command.base);
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_PATH_FILL)
+    return valid_path_command(command, true);
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_PATH_STROKE)
+    return valid_path_command(command, false);
   if (command.base.type == PLAINROOT_RENDER_COMMAND_ARC) {
     const auto& base = command.base;
     const float diameter = std::min(base.width, base.height);
@@ -561,7 +660,9 @@ int plainroot_render_command_list_v2_emit(plainroot_render_command_list_v2 *list
         command->base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE ||
         command->base.type == PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE ||
         command->base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON ||
-        command->base.type == PLAINROOT_RENDER_COMMAND_POLYLINE) {
+        command->base.type == PLAINROOT_RENDER_COMMAND_POLYLINE ||
+        command->base.type == PLAINROOT_RENDER_COMMAND_PATH_FILL ||
+        command->base.type == PLAINROOT_RENDER_COMMAND_PATH_STROKE) {
       owned.spectrum.assign(command->base.spectrum,
                             command->base.spectrum + command->base.spectrum_count);
       owned.value.base.spectrum = owned.spectrum.data();
