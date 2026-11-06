@@ -71,6 +71,43 @@ struct PathSegment {
   std::array<double, 6> coordinates{};
 };
 
+struct AffineTransform {
+  // x' = a*x + c*y + tx; y' = b*x + d*y + ty.
+  float a = 1.0F;
+  float b = 0.0F;
+  float c = 0.0F;
+  float d = 1.0F;
+  float tx = 0.0F;
+  float ty = 0.0F;
+};
+
+inline CommandV2 make_push_transform(const Command& common,
+                                     const AffineTransform& transform) {
+  CommandV2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM;
+  command.base.target_id = common.target_id;
+  command.base.user_tag = common.user_tag;
+  command.base.x = transform.tx;
+  command.base.y = transform.ty;
+  command.uv[0] = transform.a;
+  command.uv[1] = transform.b;
+  command.uv[2] = transform.c;
+  command.uv[3] = transform.d;
+  return command;
+}
+
+inline CommandV2 make_pop_transform(const Command& common) {
+  CommandV2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_POP_TRANSFORM;
+  command.base.target_id = common.target_id;
+  command.base.user_tag = common.user_tag;
+  return command;
+}
+
 enum class PathFillRule : std::uint32_t {
   nonzero = PLAINROOT_RENDER_PATH_FILL_NONZERO,
   even_odd = PLAINROOT_RENDER_PATH_FILL_EVEN_ODD,

@@ -48,6 +48,44 @@ bool finite_rect(float x, float y, float width, float height) {
          std::isfinite(height) && width > 0.0F && height > 0.0F;
 }
 
+struct AffineTransform {
+  double a = 1.0;
+  double b = 0.0;
+  double c = 0.0;
+  double d = 1.0;
+  double tx = 0.0;
+  double ty = 0.0;
+};
+
+AffineTransform transform_from_command(const plainroot_render_command_v2& command) {
+  return {command.uv[0], command.uv[1], command.uv[2], command.uv[3],
+          command.base.x, command.base.y};
+}
+
+AffineTransform compose(const AffineTransform& parent,
+                        const AffineTransform& local) {
+  return {
+      parent.a * local.a + parent.c * local.b,
+      parent.b * local.a + parent.d * local.b,
+      parent.a * local.c + parent.c * local.d,
+      parent.b * local.c + parent.d * local.d,
+      parent.a * local.tx + parent.c * local.ty + parent.tx,
+      parent.b * local.tx + parent.d * local.ty + parent.ty,
+  };
+}
+
+bool valid_scope_transform(const AffineTransform& transform) {
+  const auto within = [](double value, double maximum) {
+    return std::isfinite(value) && std::abs(value) <= maximum;
+  };
+  return within(transform.a, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.b, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.c, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.d, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.tx, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2) &&
+         within(transform.ty, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2);
+}
+
 bool valid_convex_polygon(const plainroot_render_command_v1& base) {
   if (!finite_rect(base.x, base.y, base.width, base.height) ||
       !std::isfinite(base.x + base.width) ||
@@ -331,6 +369,37 @@ bool valid_command_v2(const plainroot_render_command_v2& command) {
     return valid_path_command(command, true);
   if (command.base.type == PLAINROOT_RENDER_COMMAND_PATH_STROKE)
     return valid_path_command(command, false);
+  if (command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM ||
+      command.base.type == PLAINROOT_RENDER_COMMAND_POP_TRANSFORM) {
+    const auto& base = command.base;
+    const bool common_empty =
+        command.image_id == 0 && command.layout == nullptr &&
+        base.text == nullptr && base.width == 0.0F &&
+        base.height == 0.0F && base.font_size == 0.0F &&
+        base.has_clip == 0 && base.clip_x == 0.0F && base.clip_y == 0.0F &&
+        base.clip_width == 0.0F && base.clip_height == 0.0F &&
+        base.bar_count == 0 && base.bar_channel == 0 &&
+        base.bar_gap == 0.0F && base.corner_radius == 0.0F &&
+        base.spectrum == nullptr && base.spectrum_count == 0 &&
+        std::all_of(std::begin(base.color), std::end(base.color),
+                    [](float value) { return value == 0.0F; });
+    if (!common_empty) return false;
+    if (base.type == PLAINROOT_RENDER_COMMAND_POP_TRANSFORM)
+      return base.x == 0.0F && base.y == 0.0F &&
+             std::all_of(std::begin(command.uv), std::end(command.uv),
+                         [](float value) { return value == 0.0F; });
+    return std::isfinite(base.x) && std::isfinite(base.y) &&
+           std::abs(base.x) <=
+               PLAINROOT_RENDER_MAX_TRANSFORM_TRANSLATION_V2 &&
+           std::abs(base.y) <=
+               PLAINROOT_RENDER_MAX_TRANSFORM_TRANSLATION_V2 &&
+           std::all_of(std::begin(command.uv), std::end(command.uv),
+                       [](float value) {
+                         return std::isfinite(value) &&
+                                std::abs(value) <=
+                                    PLAINROOT_RENDER_MAX_TRANSFORM_COMPONENT_V2;
+                       });
+  }
   if (command.base.type == PLAINROOT_RENDER_COMMAND_ARC) {
     const auto& base = command.base;
     const float diameter = std::min(base.width, base.height);
@@ -579,43 +648,59 @@ size_t plainroot_render_command_list_v2_count(
 int plainroot_render_command_list_v2_validate(
     const plainroot_render_command_list_v2 *list) {
   if (list == nullptr) return 0;
-  struct LayerScope {
+  enum class ScopeKind { layer, transform };
+  struct Scope {
+    ScopeKind kind;
     uint64_t target_id;
     void* user_tag;
+    AffineTransform previous_transform;
   };
-  constexpr std::size_t kMaximumLayerDepth = 16;
-  std::array<LayerScope, kMaximumLayerDepth> stack{};
+  std::array<Scope, PLAINROOT_RENDER_MAX_SCOPE_DEPTH_V2> stack{};
   std::size_t depth = 0;
+  AffineTransform current_transform{};
+  const auto route_matches_open_scopes = [&](const plainroot_render_command_v1& base) {
+    for (std::size_t index = 0; index < depth; ++index) {
+      const auto& open = stack[index];
+      if ((open.target_id != 0 && base.target_id != 0 &&
+           open.target_id != base.target_id) ||
+          (open.user_tag != nullptr && base.user_tag != nullptr &&
+           open.user_tag != base.user_tag))
+        return false;
+    }
+    return true;
+  };
   for (const auto& owned : list->commands) {
     const auto& command = owned.value;
     if (command.base.type == PLAINROOT_RENDER_COMMAND_CLEAR_COLOR && depth != 0)
       return 0;
-    if (command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_LAYER) {
+    if (command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_LAYER ||
+        command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM) {
       if (depth == stack.size()) return 0;
-      if (depth != 0) {
-        const auto& parent = stack[depth - 1];
-        if ((parent.target_id != 0 && command.base.target_id != 0 &&
-             parent.target_id != command.base.target_id) ||
-            (parent.user_tag != nullptr && command.base.user_tag != nullptr &&
-             parent.user_tag != command.base.user_tag))
-          return 0;
+      if (!route_matches_open_scopes(command.base)) return 0;
+      if (command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM) {
+        const auto next = compose(current_transform,
+                                  transform_from_command(command));
+        if (!valid_scope_transform(next)) return 0;
+        stack[depth++] = {ScopeKind::transform, command.base.target_id,
+                          command.base.user_tag, current_transform};
+        current_transform = next;
+      } else {
+        stack[depth++] = {ScopeKind::layer, command.base.target_id,
+                          command.base.user_tag, current_transform};
       }
-      stack[depth++] = {command.base.target_id, command.base.user_tag};
-    } else if (command.base.type == PLAINROOT_RENDER_COMMAND_POP_LAYER) {
+    } else if (command.base.type == PLAINROOT_RENDER_COMMAND_POP_LAYER ||
+               command.base.type == PLAINROOT_RENDER_COMMAND_POP_TRANSFORM) {
       if (depth == 0) return 0;
       const auto& open = stack[depth - 1];
-      if (open.target_id != command.base.target_id ||
+      const auto expected = command.base.type ==
+              PLAINROOT_RENDER_COMMAND_POP_LAYER
+          ? ScopeKind::layer : ScopeKind::transform;
+      if (open.kind != expected || open.target_id != command.base.target_id ||
           open.user_tag != command.base.user_tag)
         return 0;
+      current_transform = open.previous_transform;
       --depth;
-    } else if (depth != 0) {
-      const auto& open = stack[depth - 1];
-      if ((open.target_id != 0 && command.base.target_id != 0 &&
-           open.target_id != command.base.target_id) ||
-          (open.user_tag != nullptr && command.base.user_tag != nullptr &&
-           open.user_tag != command.base.user_tag))
-        return 0;
-    }
+    } else if (!route_matches_open_scopes(command.base)) return 0;
   }
   return depth == 0 ? 1 : 0;
 }

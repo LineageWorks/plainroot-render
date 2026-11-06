@@ -63,6 +63,14 @@ path_command_tests = executable(
 )
 test('render path command validation and ownership', path_command_tests)
 
+transform_command_tests = executable(
+  'plainroot-render-transform-command-tests',
+  'tests/transform_commands_test.cpp',
+  dependencies: declare_dependency(link_with: render_library,
+                                   include_directories: include_directories('include')),
+)
+test('render affine transform command scopes', transform_command_tests)
+
 text_bidi_tests = executable(
   'plainroot-render-text-bidi-tests',
   'tests/text_bidi_test.cpp',

@@ -48,7 +48,15 @@ typedef enum plainroot_render_command_type_v2 {
   PLAINROOT_RENDER_COMMAND_POP_LAYER = 15,
   PLAINROOT_RENDER_COMMAND_PATH_FILL = 16,
   PLAINROOT_RENDER_COMMAND_PATH_STROKE = 17,
+  PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM = 18,
+  PLAINROOT_RENDER_COMMAND_POP_TRANSFORM = 19,
 } plainroot_render_command_type_v2;
+
+#define PLAINROOT_RENDER_MAX_SCOPE_DEPTH_V2 16u
+#define PLAINROOT_RENDER_MAX_TRANSFORM_COMPONENT_V2 1024.0F
+#define PLAINROOT_RENDER_MAX_TRANSFORM_TRANSLATION_V2 1000000.0F
+#define PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2 65536.0F
+#define PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2 10000000.0F
 
 typedef enum plainroot_render_path_verb_v2 {
   PLAINROOT_RENDER_PATH_MOVE_TO = 1,
@@ -147,8 +155,18 @@ typedef struct plainroot_render_command_v1 {
  * uv[0] for the miter limit in stroke widths; uv[1..3] are zero. Both
  * commands support multiple contours, holes, and self-intersections. All
  * coordinates, including control points, are within the local bounds. Each
- * path is limited to 128 segments. The emit function copies spectrum data for
- * all extended commands that use it. */
+ * path is limited to 128 segments. PUSH_TRANSFORM starts a bounded affine
+ * scope. Its matrix is stored in uv=[a,b,c,d] and base.x/y=[tx,ty], and maps
+ * x'=a*x+c*y+tx, y'=b*x+d*y+ty. Coordinates use +Y down, so positive rotation
+ * is visually clockwise. Matrices compose parent*local and affect drawable
+ * geometry; command and layer clips remain target-local. Layer translations
+ * retain their existing target-space behavior. PUSH_LAYER/POP_LAYER and
+ * PUSH_TRANSFORM/POP_TRANSFORM share one balanced nesting limit of 16; a pop
+ * must match the most recently opened scope. CLEAR_COLOR is not valid inside
+ * either scope. Local matrix components are bounded to 1024 and translations
+ * to 1,000,000; composed components are bounded to 65,536 and translations
+ * to 10,000,000. The emit function copies spectrum data for all extended
+ * commands that use it. */
 typedef struct plainroot_render_command_v2 {
   uint32_t struct_size;
   plainroot_render_command_v1 base;
