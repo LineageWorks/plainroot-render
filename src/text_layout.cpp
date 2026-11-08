@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -48,8 +49,12 @@ TextProfileMetrics& text_profile_metrics() {
   return metrics;
 }
 
-void report_text_shape_profile(bool final) {
-  auto& metrics = text_profile_metrics();
+std::mutex& text_profile_mutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+void report_text_shape_profile_locked(TextProfileMetrics& metrics, bool final) {
   if (!metrics.enabled || metrics.samples == 0) return;
   const auto now = std::chrono::steady_clock::now();
   const double elapsed =
@@ -77,8 +82,14 @@ void report_text_shape_profile(bool final) {
   metrics.maximum_glyphs = 0;
 }
 
+void report_text_shape_profile(bool final) {
+  std::lock_guard lock(text_profile_mutex());
+  report_text_shape_profile_locked(text_profile_metrics(), final);
+}
+
 void record_text_shape(double milliseconds, std::uint32_t utf8_bytes,
                        std::size_t glyphs) {
+  std::lock_guard lock(text_profile_mutex());
   auto& metrics = text_profile_metrics();
   if (!metrics.enabled) return;
   metrics.total_ms += milliseconds;
@@ -90,7 +101,7 @@ void record_text_shape(double milliseconds, std::uint32_t utf8_bytes,
       metrics.maximum_utf8_bytes, utf8_bytes);
   metrics.maximum_glyphs = std::max<std::uint64_t>(
       metrics.maximum_glyphs, static_cast<std::uint64_t>(glyphs));
-  report_text_shape_profile(false);
+  report_text_shape_profile_locked(metrics, false);
 }
 
 class TextShapeProfileScope final {
