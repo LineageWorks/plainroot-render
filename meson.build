@@ -35,6 +35,7 @@ render_library = library(
 
 install_headers('include/plainroot/render/render.h',
   'include/plainroot/render/commands.hpp',
+  'include/plainroot/render/canvas.hpp',
   'include/plainroot/render/text.h',
   subdir: 'plainroot/render')
 
@@ -70,6 +71,16 @@ transform_command_tests = executable(
                                    include_directories: include_directories('include')),
 )
 test('render affine transform command scopes', transform_command_tests)
+
+canvas_tests = executable(
+  'plainroot-render-canvas-tests',
+  'tests/canvas_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('native C++ Canvas command recording, clipping, and scopes', canvas_tests)
 
 text_bidi_tests = executable(
   'plainroot-render-text-bidi-tests',
