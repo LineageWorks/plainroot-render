@@ -4,6 +4,7 @@
 #include "text_font_fallback.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
@@ -47,14 +48,13 @@ bool make_progressive_run(
     const ProgressiveRunRef &reference,
     const std::vector<detail::Codepoint> &codepoints,
     const std::vector<std::uint32_t> &script_scratch,
-    std::size_t source_byte_length, std::size_t visual_first,
-    detail::Run *run) {
+    std::size_t source_byte_length, detail::Run *run) {
   if (run == nullptr) return false;
   constexpr std::uint32_t kRtlBit = 0x80000000U;
   const std::size_t first = reference.first_and_direction & ~kRtlBit;
   const std::size_t end = reference.end;
   if (first >= end || end > codepoints.size() ||
-      end > script_scratch.size() || visual_first > UINT32_MAX)
+      end > script_scratch.size())
     return false;
   const std::size_t byte_start = codepoints[first].byte_start;
   const std::size_t byte_end = end < codepoints.size()
@@ -65,7 +65,7 @@ bool make_progressive_run(
           static_cast<std::uint32_t>(end),
           static_cast<std::uint32_t>(byte_start),
           static_cast<std::uint32_t>(byte_end),
-          static_cast<std::uint32_t>(visual_first),
+          reference.visual_first,
           (reference.first_and_direction & kRtlBit) != 0
               ? PLAINROOT_RENDER_TEXT_RTL
               : PLAINROOT_RENDER_TEXT_LTR,
@@ -225,6 +225,7 @@ ProgressiveWindowResult shape_progressive_visual_runs(
     const std::vector<std::uint32_t> &script_scratch,
     std::size_t source_byte_length,
     const std::vector<std::uint32_t> &graphemes,
+    const std::vector<std::uint32_t> &run_index_by_codepoint,
     std::size_t output_budget_bytes, std::size_t scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes) {
   ProgressiveWindowResult aggregate;
@@ -232,7 +233,8 @@ ProgressiveWindowResult shape_progressive_visual_runs(
       document_byte_base + anchor_local;
   aggregate.window.anchor_affinity = anchor_affinity;
   aggregate.window.status = Status::invalid_request;
-  if (runs.empty() || graphemes.size() < 2)
+  if (runs.empty() || graphemes.size() < 2 ||
+      run_index_by_codepoint.size() != codepoints.size())
     return aggregate;
 
   std::size_t cumulative_work = 0;
@@ -241,17 +243,43 @@ ProgressiveWindowResult shape_progressive_visual_runs(
   std::size_t anchor_run_index = runs.size();
   detail::Run anchor_run{};
   ProgressiveWindowResult anchor_window;
-  std::size_t visual_first = 0;
-  for (std::size_t index = 0; index < runs.size(); ++index) {
+  const auto codepoint = std::lower_bound(
+      codepoints.begin(), codepoints.end(), anchor_local,
+      [](const detail::Codepoint &entry, std::size_t byte_offset) {
+        return entry.byte_start < byte_offset;
+      });
+  const std::size_t codepoint_index =
+      static_cast<std::size_t>(codepoint - codepoints.begin());
+  if (codepoint_index < codepoints.size() &&
+      codepoints[codepoint_index].byte_start != anchor_local) {
+    aggregate.window.status = Status::anchor_not_found;
+    return aggregate;
+  }
+  std::array<std::size_t, 2> candidate_indices{runs.size(), runs.size()};
+  std::size_t candidate_count = 0;
+  auto append_candidate = [&](std::size_t index) {
+    if (index < codepoints.size()) {
+      const std::size_t run_index = run_index_by_codepoint[index];
+      if (run_index < runs.size())
+        candidate_indices[candidate_count++] = run_index;
+    }
+  };
+  if (codepoint_index > 0) append_candidate(codepoint_index - 1);
+  if (codepoint_index < codepoints.size()) append_candidate(codepoint_index);
+  if (candidate_count == 2 && candidate_indices[1] < candidate_indices[0])
+    std::swap(candidate_indices[0], candidate_indices[1]);
+  if (candidate_count == 2 && candidate_indices[0] == candidate_indices[1])
+    candidate_count = 1;
+
+  for (std::size_t candidate_index = 0;
+       candidate_index < candidate_count; ++candidate_index) {
+    const std::size_t index = candidate_indices[candidate_index];
     detail::Run run{};
     if (!make_progressive_run(runs[index], codepoints, script_scratch,
-                              source_byte_length, visual_first, &run)) {
+                              source_byte_length, &run)) {
       aggregate.window.status = Status::shaping_failed;
       return aggregate;
     }
-    visual_first += run.end - run.first;
-    if (anchor_local < run.byte_start || anchor_local > run.byte_end)
-      continue;
     if (!assign_progressive_font(context, logical, &run)) {
       aggregate.window.status = Status::shaping_failed;
       return aggregate;
@@ -337,17 +365,19 @@ ProgressiveWindowResult shape_progressive_visual_runs(
       }
       const std::size_t next_length = next_reference.end - next_first;
       const std::size_t current_length = current_run.end - current_run.first;
-      if (leftward && next_length > current_run.visual_first) {
+      const bool visual_neighbors_match =
+          leftward
+              ? next_reference.visual_first + next_length ==
+                    current_run.visual_first
+              : current_run.visual_first + current_length ==
+                    next_reference.visual_first;
+      if (!visual_neighbors_match) {
         fail_without_partial_output(&aggregate, Status::shaping_failed);
         return aggregate;
       }
-      const std::size_t next_visual_first =
-          leftward ? current_run.visual_first - next_length
-                   : current_run.visual_first + current_length;
       detail::Run next_run{};
       if (!make_progressive_run(next_reference, codepoints, script_scratch,
-                                source_byte_length, next_visual_first,
-                                &next_run) ||
+                                source_byte_length, &next_run) ||
           !assign_progressive_font(context, logical, &next_run)) {
         fail_without_partial_output(&aggregate, Status::shaping_failed);
         return aggregate;

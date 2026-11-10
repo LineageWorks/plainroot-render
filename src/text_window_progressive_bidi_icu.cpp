@@ -60,13 +60,19 @@ std::uint32_t resolved_script(std::uint32_t scalar,
 
 bool append_visual_script_run(std::size_t first, std::size_t end,
                               UBiDiDirection direction,
+                              std::size_t *next_visual_first,
                               std::vector<ProgressiveRunRef> *runs) {
   if (first >= end || end > INT_MAX || first > INT_MAX ||
+      next_visual_first == nullptr ||
+      *next_visual_first > UINT32_MAX ||
+      end - first > UINT32_MAX - *next_visual_first ||
       (direction != UBIDI_LTR && direction != UBIDI_RTL))
     return false;
   const auto encoded_first = static_cast<std::uint32_t>(first) |
                              (direction == UBIDI_RTL ? 0x80000000U : 0U);
-  runs->push_back({encoded_first, static_cast<std::uint32_t>(end)});
+  runs->push_back({encoded_first, static_cast<std::uint32_t>(end),
+                   static_cast<std::uint32_t>(*next_visual_first)});
+  *next_visual_first += end - first;
   return true;
 }
 
@@ -224,6 +230,7 @@ IcuBidiStatus build_progressive_runs_icu(
     if (actual_peak > scratch_budget_bytes)
       return IcuBidiStatus::resource_limit;
 
+    std::size_t next_visual_first = 0;
     for (int32_t bidi_index = 0; bidi_index < bidi_run_count; ++bidi_index) {
       int32_t logical_start = 0;
       int32_t run_length = 0;
@@ -244,7 +251,8 @@ IcuBidiStatus build_progressive_runs_icu(
                  (*script_scratch)[segment_end] == script)
             ++segment_end;
           if (!append_visual_script_run(segment_first, segment_end,
-                                        bidi_direction, runs))
+                                        bidi_direction, &next_visual_first,
+                                        runs))
             return IcuBidiStatus::failed;
           segment_first = segment_end;
         }
@@ -256,13 +264,16 @@ IcuBidiStatus build_progressive_runs_icu(
                  (*script_scratch)[segment_first - 1] == script)
             --segment_first;
           if (!append_visual_script_run(segment_first, segment_end,
-                                        bidi_direction, runs))
+                                        bidi_direction, &next_visual_first,
+                                        runs))
             return IcuBidiStatus::failed;
           segment_end = segment_first;
         }
       }
     }
-    if (runs->size() != script_run_count) return IcuBidiStatus::failed;
+    if (runs->size() != script_run_count ||
+        next_visual_first != logical.size())
+      return IcuBidiStatus::failed;
     std::size_t retained_peak = base_scratch_bytes;
     if (!add_array(runs->capacity(), sizeof(ProgressiveRunRef),
                    &retained_peak))

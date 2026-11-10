@@ -18,6 +18,8 @@ typedef struct plainroot_render_text_paragraph_layout
     plainroot_render_text_paragraph_layout;
 typedef struct plainroot_render_text_visual_window_v1
     plainroot_render_text_visual_window_v1;
+typedef struct plainroot_render_text_visual_paragraph_v1
+    plainroot_render_text_visual_paragraph_v1;
 
 typedef enum plainroot_render_text_direction_v1 {
   PLAINROOT_RENDER_TEXT_LTR = 1,
@@ -231,6 +233,49 @@ typedef enum plainroot_render_text_visual_window_status_v1 {
   PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_UNSUPPORTED_VISUAL_RUNS = 6,
   PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_ANCHOR_NOT_FOUND = 7,
 } plainroot_render_text_visual_window_status_v1;
+
+/* Resolve one immutable paragraph once so callers can request many bounded
+ * visual windows without repeating UTF-8 decoding, grapheme segmentation, or
+ * paragraph bidi/script itemization. The UTF-8 bytes and text context are
+ * borrowed and must remain alive and unchanged until the paragraph handle is
+ * destroyed. scratch_budget_bytes covers paragraph analysis storage and its
+ * estimated temporary resolver peak; it is a modeled budget, not a strict
+ * process-memory cap. */
+typedef struct plainroot_render_text_visual_paragraph_options_v1 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v1 paragraph;
+  uint64_t document_byte_base;
+  uint64_t scratch_budget_bytes;
+} plainroot_render_text_visual_paragraph_options_v1;
+
+typedef struct plainroot_render_text_visual_paragraph_metrics_v1 {
+  uint32_t struct_size;
+  uint32_t status;
+  uint64_t document_byte_base;
+  uint64_t source_byte_length;
+  uint64_t source_bytes_scanned;
+  uint64_t retained_scratch_bytes;
+  uint64_t peak_analysis_scratch_bytes;
+  uint64_t visual_run_count;
+  double paragraph_decode_ms;
+  double bidi_itemization_ms;
+} plainroot_render_text_visual_paragraph_metrics_v1;
+
+/* A per-viewport request against reusable paragraph analysis. The scratch
+ * budget includes the retained paragraph index plus temporary shaping work.
+ * source_bytes_scanned and paragraph analysis timings in the returned window
+ * metrics are zero because this request reuses the paragraph handle. */
+typedef struct plainroot_render_text_visual_paragraph_window_options_v1 {
+  uint32_t struct_size;
+  uint64_t anchor_document_byte_offset;
+  uint32_t anchor_affinity;
+  uint32_t reserved;
+  float extent_before;
+  float extent_after;
+  uint64_t output_budget_bytes;
+  uint64_t paragraph_scratch_budget_bytes;
+  uint64_t shaping_work_budget_bytes;
+} plainroot_render_text_visual_paragraph_window_options_v1;
 
 /* A bounded visual viewport over one complete logical paragraph. The input
  * bytes remain caller-owned for the call. The renderer resolves paragraph
@@ -486,6 +531,21 @@ PLAINROOT_RENDER_API int plainroot_render_text_visual_window_get_fragment_v1(
 PLAINROOT_RENDER_API int plainroot_render_text_visual_window_get_caret_v1(
     const plainroot_render_text_visual_window_v1 *window, size_t index,
     plainroot_render_text_visual_window_caret_v1 *caret);
+
+PLAINROOT_RENDER_API plainroot_render_text_visual_paragraph_v1 *
+plainroot_render_text_visual_paragraph_create_v1(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_visual_paragraph_options_v1 *options);
+PLAINROOT_RENDER_API void plainroot_render_text_visual_paragraph_destroy_v1(
+    plainroot_render_text_visual_paragraph_v1 *paragraph);
+PLAINROOT_RENDER_API int
+plainroot_render_text_visual_paragraph_get_metrics_v1(
+    const plainroot_render_text_visual_paragraph_v1 *paragraph,
+    plainroot_render_text_visual_paragraph_metrics_v1 *metrics);
+PLAINROOT_RENDER_API plainroot_render_text_visual_window_v1 *
+plainroot_render_text_visual_paragraph_create_window_v1(
+    const plainroot_render_text_visual_paragraph_v1 *paragraph,
+    const plainroot_render_text_visual_paragraph_window_options_v1 *options);
 
 /* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
  * explicit line feeds, then resolve visual fragment order with the Unicode

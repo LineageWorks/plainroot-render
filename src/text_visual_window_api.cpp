@@ -1,21 +1,18 @@
 #include <plainroot/render/text.h>
 
-#include "text_window_prototype.hpp"
+#include "text_visual_window_api_internal.hpp"
 
 #include <limits>
 #include <memory>
 #include <new>
 
-struct plainroot_render_text_visual_window_v1 {
-  plainroot::render::prototype::ProgressiveWindowResult result;
-};
-
 namespace {
-
-using plainroot::render::prototype::ProgressiveWindowResult;
 using plainroot::render::prototype::Status;
 
-std::uint32_t status_value(Status status) {
+}  // namespace
+
+std::uint32_t plainroot_render_text_visual_window_status_value(
+    Status status) noexcept {
   switch (status) {
     case Status::ok:
       return PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK;
@@ -36,8 +33,6 @@ std::uint32_t status_value(Status status) {
   }
   return PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_INVALID_REQUEST;
 }
-
-}  // namespace
 
 extern "C" {
 
@@ -89,7 +84,8 @@ int plainroot_render_text_visual_window_get_metrics_v1(
     return 0;
   const auto &result = window->result;
   const auto &visual = result.window;
-  metrics->status = status_value(visual.status);
+  metrics->status = plainroot_render_text_visual_window_status_value(
+      visual.status);
   metrics->anchor_document_byte_offset =
       visual.anchor_document_byte_offset;
   metrics->anchor_affinity = visual.anchor_affinity;

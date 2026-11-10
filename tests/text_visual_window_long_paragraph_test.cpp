@@ -21,9 +21,18 @@ struct WindowDeleter {
   }
 };
 
+struct ParagraphDeleter {
+  void operator()(
+      plainroot_render_text_visual_paragraph_v1 *paragraph) const {
+    plainroot_render_text_visual_paragraph_destroy_v1(paragraph);
+  }
+};
+
 using Context = std::unique_ptr<plainroot_render_text_context, ContextDeleter>;
 using Window =
     std::unique_ptr<plainroot_render_text_visual_window_v1, WindowDeleter>;
+using Paragraph = std::unique_ptr<plainroot_render_text_visual_paragraph_v1,
+                                  ParagraphDeleter>;
 
 int failures = 0;
 
@@ -140,6 +149,78 @@ int main() {
   }
   check(valid_carets,
         "returns long-paragraph caret offsets on UTF-8 codepoint boundaries");
+
+  plainroot_render_text_visual_paragraph_options_v1 paragraph_options{};
+  paragraph_options.struct_size = sizeof(paragraph_options);
+  paragraph_options.paragraph = options.paragraph;
+  paragraph_options.document_byte_base = document_base;
+  paragraph_options.scratch_budget_bytes =
+      options.paragraph_scratch_budget_bytes;
+  Paragraph reusable(plainroot_render_text_visual_paragraph_create_v1(
+      context.get(), &paragraph_options));
+  check(reusable != nullptr, "creates reusable long-paragraph analysis");
+  if (!reusable) return 1;
+
+  plainroot_render_text_visual_paragraph_metrics_v1 paragraph_metrics{};
+  paragraph_metrics.struct_size = sizeof(paragraph_metrics);
+  const bool analysis_metrics_valid =
+      plainroot_render_text_visual_paragraph_get_metrics_v1(
+          reusable.get(), &paragraph_metrics) != 0;
+  check(analysis_metrics_valid &&
+            paragraph_metrics.status == PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK,
+        "analyzes the complete mixed-script paragraph successfully");
+  check(analysis_metrics_valid &&
+            paragraph_metrics.source_bytes_scanned == paragraph.size() &&
+            paragraph_metrics.visual_run_count > 0,
+        "records one complete paragraph scan and its visual runs");
+  check(analysis_metrics_valid &&
+            paragraph_metrics.peak_analysis_scratch_bytes <=
+                paragraph_options.scratch_budget_bytes,
+        "keeps retained and peak analysis estimates under 64 MiB");
+
+  const std::size_t viewport_anchors[] = {0, paragraph.size() / 2,
+                                          paragraph.size()};
+  for (const auto local_anchor : viewport_anchors) {
+    plainroot_render_text_visual_paragraph_window_options_v1 request{};
+    request.struct_size = sizeof(request);
+    request.anchor_document_byte_offset = document_base + local_anchor;
+    request.anchor_affinity = local_anchor == paragraph.size()
+                                  ? PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING
+                                  : PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING;
+    request.extent_before = 96.0F;
+    request.extent_after = 96.0F;
+    request.output_budget_bytes = options.output_budget_bytes;
+    request.paragraph_scratch_budget_bytes =
+        options.paragraph_scratch_budget_bytes;
+    request.shaping_work_budget_bytes = options.shaping_work_budget_bytes;
+
+    Window viewport(plainroot_render_text_visual_paragraph_create_window_v1(
+        reusable.get(), &request));
+    check(viewport != nullptr, "creates a viewport from cached analysis");
+    if (!viewport) continue;
+
+    plainroot_render_text_visual_window_metrics_v1 viewport_metrics{};
+    viewport_metrics.struct_size = sizeof(viewport_metrics);
+    const bool viewport_metrics_valid =
+        plainroot_render_text_visual_window_get_metrics_v1(
+            viewport.get(), &viewport_metrics) != 0;
+    check(viewport_metrics_valid &&
+              viewport_metrics.status == PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK,
+          "shapes a requested viewport from cached paragraph analysis");
+    check(viewport_metrics_valid &&
+              viewport_metrics.anchor_document_byte_offset ==
+                  document_base + local_anchor,
+          "preserves each requested document-absolute viewport anchor");
+    check(viewport_metrics_valid &&
+              viewport_metrics.source_bytes_scanned == 0 &&
+              viewport_metrics.paragraph_decode_ms == 0.0 &&
+              viewport_metrics.bidi_itemization_ms == 0.0,
+          "does not rescan or reanalyze the paragraph when moving viewport");
+    check(viewport_metrics_valid && viewport_metrics.fragment_count > 0 &&
+              viewport_metrics.caret_count > 0 &&
+              viewport_metrics.glyph_count > 0,
+          "returns visible fragments and caret stops after analysis reuse");
+  }
 
   return failures == 0 ? 0 : 1;
 }
