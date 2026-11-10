@@ -2,6 +2,7 @@
 
 #include <plainroot/render/text.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -95,6 +96,15 @@ struct ProgressiveWindowResult final {
   bool used_bounded_ascii_path = false;
 };
 
+/* Benchmark-only representation of the editor's cached source facts. This
+ * summary is built during document indexing; a viewport request must not scan
+ * the complete logical paragraph to recreate it. */
+struct PrintableAsciiParagraphSummary final {
+  std::uint64_t paragraph_byte_length = 0;
+  std::array<std::uint64_t, 2> printable_characters{};
+  bool starts_with_ascii_letter = false;
+};
+
 /* Benchmark-only prototype: resolve the complete paragraph, then shape the
  * intersections of a logical byte window with its bidi/script runs. Each
  * returned fragment owns only the selected item text and glyphs. This does
@@ -143,6 +153,20 @@ ProgressiveWindowResult shape_progressive_ascii_visual_window(
     std::uint64_t document_byte_base, std::size_t anchor_byte_offset,
     std::uint32_t anchor_affinity, float extent_before, float extent_after,
     std::size_t output_budget_bytes, std::size_t paragraph_scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes);
+
+/* Benchmark-only cached-summary path. options->utf8 is a bounded source
+ * slice; paragraph_byte_base and summary describe the complete paragraph.
+ * The slice must contain the requested document-absolute anchor. */
+ProgressiveWindowResult shape_progressive_ascii_visual_window_from_slice(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t paragraph_byte_base,
+    const PrintableAsciiParagraphSummary &summary,
+    std::uint64_t source_slice_byte_offset,
+    std::uint64_t anchor_byte_offset, std::uint32_t anchor_affinity,
+    float extent_before, float extent_after, std::size_t output_budget_bytes,
+    std::size_t paragraph_scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes);
 
 } // namespace plainroot::render::prototype

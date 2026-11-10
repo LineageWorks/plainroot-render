@@ -26,21 +26,58 @@ struct HbFontCloser final {
 };
 using HbFont = std::unique_ptr<hb_font_t, HbFontCloser>;
 
-bool printable_ascii_source(const char *source, std::size_t length,
-                            std::array<bool, 95> *present) {
-  if (source == nullptr || present == nullptr || length == 0)
+bool analyze_printable_ascii_paragraph(
+    const char *source, std::size_t length,
+    PrintableAsciiParagraphSummary *summary) {
+  if (source == nullptr || summary == nullptr || length == 0)
     return false;
   const bool starts_with_ascii_letter =
       (source[0] >= 'A' && source[0] <= 'Z') ||
       (source[0] >= 'a' && source[0] <= 'z');
   if (!starts_with_ascii_letter)
     return false;
-  present->fill(false);
+  PrintableAsciiParagraphSummary analyzed;
+  analyzed.paragraph_byte_length = length;
+  analyzed.starts_with_ascii_letter = true;
   for (std::size_t index = 0; index < length; ++index) {
     const auto value = static_cast<unsigned char>(source[index]);
     if (value < 0x20 || value > 0x7e)
       return false;
-    (*present)[value - 0x20] = true;
+    const std::size_t bit = value - 0x20;
+    analyzed.printable_characters[bit / 64] |=
+        std::uint64_t{1} << (bit % 64);
+  }
+  *summary = analyzed;
+  return true;
+}
+
+bool summary_character_set(const PrintableAsciiParagraphSummary &summary,
+                           std::array<bool, 95> *present) {
+  constexpr std::uint64_t kUsedLastWordBits = (std::uint64_t{1} << 31) - 1;
+  if (present == nullptr || summary.paragraph_byte_length == 0 ||
+      !summary.starts_with_ascii_letter ||
+      (summary.printable_characters[1] & ~kUsedLastWordBits) != 0)
+    return false;
+  present->fill(false);
+  bool any_character = false;
+  for (std::size_t bit = 0; bit < present->size(); ++bit) {
+    (*present)[bit] =
+        (summary.printable_characters[bit / 64] &
+         (std::uint64_t{1} << (bit % 64))) != 0;
+    any_character = any_character || (*present)[bit];
+  }
+  return any_character;
+}
+
+bool printable_ascii_slice(const char *source, std::size_t length,
+                           const std::array<bool, 95> &summary_characters) {
+  if (source == nullptr || length == 0)
+    return false;
+  for (std::size_t index = 0; index < length; ++index) {
+    const auto value = static_cast<unsigned char>(source[index]);
+    if (value < 0x20 || value > 0x7e ||
+        !summary_characters[value - 0x20])
+      return false;
   }
   return true;
 }
@@ -73,6 +110,18 @@ std::size_t select_covering_font(const plainroot_render_text_context *context,
 
 } // namespace
 
+static ProgressiveWindowResult
+shape_progressive_ascii_visual_window_from_slice_impl(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t paragraph_byte_base,
+    const PrintableAsciiParagraphSummary &summary,
+    std::uint64_t source_slice_byte_offset,
+    std::uint64_t anchor_byte_offset, std::uint32_t anchor_affinity,
+    float extent_before, float extent_after, std::size_t output_budget_bytes,
+    std::size_t paragraph_scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes, bool validate_source_slice);
+
 ProgressiveWindowResult shape_progressive_ascii_visual_window(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options,
@@ -80,6 +129,55 @@ ProgressiveWindowResult shape_progressive_ascii_visual_window(
     std::uint32_t anchor_affinity, float extent_before, float extent_after,
     std::size_t output_budget_bytes, std::size_t paragraph_scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes) {
+  ProgressiveWindowResult progressive;
+  if (context == nullptr || context->fonts.empty() || options == nullptr ||
+      options->struct_size != sizeof(*options) || options->utf8 == nullptr ||
+      options->utf8_length == 0 || options->utf8_length > INT_MAX ||
+      options->direction != PLAINROOT_RENDER_TEXT_LTR ||
+      output_budget_bytes == 0 || paragraph_scratch_budget_bytes == 0 ||
+      shaping_work_budget_bytes == 0 ||
+      anchor_affinity < PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING ||
+      anchor_affinity > PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING ||
+      !std::isfinite(extent_before) || !std::isfinite(extent_after) ||
+      extent_before < 0.0F || extent_after < 0.0F ||
+      !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
+      options->font_size > 4096.0F ||
+      document_byte_base >
+          std::numeric_limits<std::uint64_t>::max() - options->utf8_length ||
+      anchor_byte_offset < document_byte_base ||
+      anchor_byte_offset > document_byte_base + options->utf8_length)
+    return progressive;
+  PrintableAsciiParagraphSummary summary;
+  const auto analysis_started = Clock::now();
+  if (!analyze_printable_ascii_paragraph(options->utf8,
+                                         options->utf8_length, &summary)) {
+    progressive.window.status = Status::unsupported_visual_runs;
+    return progressive;
+  }
+  const double analysis_ms = std::chrono::duration<double, std::milli>(
+                                 Clock::now() - analysis_started)
+                                 .count();
+  progressive = shape_progressive_ascii_visual_window_from_slice_impl(
+      context, options, document_byte_base, summary, 0,
+      anchor_byte_offset, anchor_affinity, extent_before, extent_after,
+      output_budget_bytes, paragraph_scratch_budget_bytes,
+      shaping_work_budget_bytes, false);
+  progressive.source_bytes_scanned = options->utf8_length;
+  progressive.source_analysis_ms += analysis_ms;
+  return progressive;
+}
+
+static ProgressiveWindowResult
+shape_progressive_ascii_visual_window_from_slice_impl(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t paragraph_byte_base,
+    const PrintableAsciiParagraphSummary &summary,
+    std::uint64_t source_slice_byte_offset,
+    std::uint64_t anchor_byte_offset, std::uint32_t anchor_affinity,
+    float extent_before, float extent_after, std::size_t output_budget_bytes,
+    std::size_t paragraph_scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes, bool validate_source_slice) {
   ProgressiveWindowResult progressive;
   auto &result = progressive.window;
   result.anchor_document_byte_offset = anchor_byte_offset;
@@ -91,28 +189,40 @@ ProgressiveWindowResult shape_progressive_ascii_visual_window(
       options->direction != PLAINROOT_RENDER_TEXT_LTR ||
       output_budget_bytes == 0 || paragraph_scratch_budget_bytes == 0 ||
       shaping_work_budget_bytes == 0 ||
+      anchor_affinity < PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING ||
       anchor_affinity > PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING ||
       !std::isfinite(extent_before) || !std::isfinite(extent_after) ||
       extent_before < 0.0F || extent_after < 0.0F ||
       !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
       options->font_size > 4096.0F ||
-      document_byte_base >
-          std::numeric_limits<std::uint64_t>::max() - options->utf8_length ||
-      anchor_byte_offset < document_byte_base ||
-      anchor_byte_offset > document_byte_base + options->utf8_length)
+      source_slice_byte_offset > summary.paragraph_byte_length ||
+      options->utf8_length >
+          summary.paragraph_byte_length - source_slice_byte_offset ||
+      paragraph_byte_base > std::numeric_limits<std::uint64_t>::max() -
+                                summary.paragraph_byte_length ||
+      source_slice_byte_offset >
+          std::numeric_limits<std::uint64_t>::max() - paragraph_byte_base ||
+      source_slice_byte_offset + options->utf8_length >
+          std::numeric_limits<std::uint64_t>::max() - paragraph_byte_base)
+    return progressive;
+
+  const std::uint64_t document_byte_base =
+      paragraph_byte_base + source_slice_byte_offset;
+  const std::uint64_t slice_document_end =
+      document_byte_base + options->utf8_length;
+  if (anchor_byte_offset < document_byte_base ||
+      anchor_byte_offset > slice_document_end)
     return progressive;
 
   const auto analysis_started = Clock::now();
   std::array<bool, 95> present{};
-  if (!printable_ascii_source(options->utf8, options->utf8_length, &present)) {
+  if (!summary_character_set(summary, &present) ||
+      (validate_source_slice &&
+       !printable_ascii_slice(options->utf8, options->utf8_length, present))) {
     result.status = Status::unsupported_visual_runs;
     return progressive;
   }
-  progressive.source_bytes_scanned = options->utf8_length;
   const auto font_index = select_covering_font(context, present);
-  progressive.source_analysis_ms =
-      std::chrono::duration<double, std::milli>(Clock::now() - analysis_started)
-          .count();
   if (font_index == std::numeric_limits<std::size_t>::max()) {
     result.status = Status::unsupported_font_set;
     return progressive;
@@ -156,17 +266,36 @@ ProgressiveWindowResult shape_progressive_ascii_visual_window(
   run.font_index = font_index;
 
   const auto window_started = Clock::now();
+  const double preparation_ms =
+      std::chrono::duration<double, std::milli>(window_started - analysis_started)
+          .count();
   progressive = shape_progressive_run_window(
       context, options, document_byte_base, anchor_local, anchor_affinity,
       extent_before, extent_after, run, graphemes, first_byte == 0,
       last_byte == options->utf8_length, output_budget_bytes,
       paragraph_scratch_budget_bytes, shaping_work_budget_bytes, 0, 0, 0);
-  progressive.source_bytes_scanned = options->utf8_length;
-  progressive.source_analysis_ms = std::chrono::duration<double, std::milli>(
-                                       window_started - analysis_started)
-                                       .count();
+  progressive.source_bytes_scanned =
+      validate_source_slice ? options->utf8_length : 0;
+  progressive.source_analysis_ms = preparation_ms;
   progressive.used_bounded_ascii_path = true;
   return progressive;
+}
+
+ProgressiveWindowResult shape_progressive_ascii_visual_window_from_slice(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t paragraph_byte_base,
+    const PrintableAsciiParagraphSummary &summary,
+    std::uint64_t source_slice_byte_offset,
+    std::uint64_t anchor_byte_offset, std::uint32_t anchor_affinity,
+    float extent_before, float extent_after, std::size_t output_budget_bytes,
+    std::size_t paragraph_scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes) {
+  return shape_progressive_ascii_visual_window_from_slice_impl(
+      context, options, paragraph_byte_base, summary, source_slice_byte_offset,
+      anchor_byte_offset, anchor_affinity, extent_before, extent_after,
+      output_budget_bytes, paragraph_scratch_budget_bytes,
+      shaping_work_budget_bytes, true);
 }
 
 } // namespace plainroot::render::prototype
