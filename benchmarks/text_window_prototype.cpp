@@ -52,8 +52,11 @@ shape_logical_range(const plainroot_render_text_context *context,
     const auto decode_started = Clock::now();
     std::vector<Codepoint> codepoints;
     std::vector<FriBidiChar> logical;
-    if (!decode_utf8(options->utf8, options->utf8_length, &codepoints,
-                     &logical)) {
+    std::size_t codepoint_count = 0;
+    if (!count_utf8_codepoints(options->utf8, options->utf8_length,
+                               &codepoint_count) ||
+        !decode_utf8(options->utf8, options->utf8_length, codepoint_count,
+                     &codepoints, &logical)) {
       result.status = Status::bidi_analysis_failed;
       return result;
     }
@@ -96,9 +99,11 @@ shape_logical_range(const plainroot_render_text_context *context,
 
     std::vector<Run> runs;
     std::vector<std::uint32_t> script_scratch;
-    if (!append_script_runs(codepoints, logical_to_visual, levels,
-                            options->script_tag, &runs,
-                            &script_scratch)) {
+    std::size_t required_run_bytes = 0;
+    if (!append_script_runs(
+            codepoints, logical, logical_to_visual, levels,
+            options->utf8_length, options->script_tag, &runs, &script_scratch,
+            std::numeric_limits<std::size_t>::max(), &required_run_bytes)) {
       result.status = Status::bidi_analysis_failed;
       return result;
     }

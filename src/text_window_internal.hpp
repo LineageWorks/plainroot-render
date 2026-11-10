@@ -12,9 +12,7 @@
 namespace plainroot::render::prototype::detail {
 
 struct Codepoint final {
-  FriBidiChar value = 0;
-  std::size_t byte_start = 0;
-  std::size_t byte_length = 0;
+  std::uint32_t byte_start = 0;
 };
 
 struct Run final {
@@ -29,13 +27,20 @@ struct Run final {
 };
 
 bool decode_utf8(const char *text, std::size_t length,
+                 std::size_t codepoint_count,
                  std::vector<Codepoint> *codepoints,
                  std::vector<FriBidiChar> *logical);
+bool count_utf8_codepoints(const char *text, std::size_t length,
+                           std::size_t *codepoint_count);
 bool append_script_runs(const std::vector<Codepoint> &codepoints,
+                        const std::vector<FriBidiChar> &logical,
                         const std::vector<FriBidiStrIndex> &logical_to_visual,
                         const std::vector<FriBidiLevel> &levels,
+                        std::size_t source_byte_length,
                         std::uint32_t fallback_script, std::vector<Run> *runs,
-                        std::vector<std::uint32_t> *script_scratch);
+                        std::vector<std::uint32_t> *script_scratch,
+                        std::size_t maximum_run_bytes,
+                        std::size_t *required_run_bytes);
 bool assign_fallback_fonts(const plainroot_render_text_context *context,
                            const std::vector<FriBidiChar> &logical,
                            std::vector<Run> *runs);

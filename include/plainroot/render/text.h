@@ -236,12 +236,13 @@ typedef enum plainroot_render_text_visual_window_status_v1 {
  * bytes remain caller-owned for the call. The renderer resolves paragraph
  * bidi/script/fallback, then retains only complete glyph clusters around the
  * document-absolute anchor. The returned x coordinates place that anchor at
- * zero. Before scanning, the scratch budget is checked against a conservative
- * worst-case estimate for project-owned paragraph analysis arrays, including
- * one code point and bidi/script run per source byte. Reserved capacities are
- * checked before scanning and tracked capacities are checked during shaping.
- * Output is checked against tracked capacities. ICU, FriBidi, HarfBuzz,
- * allocator, and implementation overhead may add to these estimates. */
+ * zero. A conservative fixed-array budget check runs before input scanning.
+ * After UTF-8 validation, fixed capacities are sized by decoded code points;
+ * FriBidi's bidi-type run count is checked before paragraph resolution, and
+ * script-run storage is sized from the resulting runs. Tracked capacities are
+ * checked through shaping and output. ICU, FriBidi, HarfBuzz, allocator, and
+ * implementation overhead may add to these estimates; the budget is not a
+ * strict process-memory cap. */
 typedef struct plainroot_render_text_visual_window_options_v1 {
   uint32_t struct_size;
   plainroot_render_text_layout_options_v1 paragraph;
@@ -265,6 +266,8 @@ typedef struct plainroot_render_text_visual_window_metrics_v1 {
   size_t caret_count;
   size_t glyph_count;
   uint64_t shaped_source_bytes;
+  /* Sum of unique source spans analyzed; repeated internal passes are not
+   * counted again. */
   uint64_t source_bytes_scanned;
   uint64_t paragraph_scratch_bytes_estimate;
   uint64_t output_bytes_estimate;

@@ -104,7 +104,7 @@ int main() {
   check(metrics.anchor_document_byte_offset == document_base + anchor_local,
         "preserves the document-absolute anchor");
   check(metrics.source_bytes_scanned == paragraph.size(),
-        "reports the complete paragraph scan performed for bidi analysis");
+        "reports the full paragraph source span analyzed for bidi layout");
   check(metrics.fragment_count > 0 && metrics.caret_count > 0 &&
             metrics.glyph_count > 0,
         "returns bounded visual fragments, glyphs, and caret stops");
@@ -177,7 +177,7 @@ int main() {
       static_cast<std::uint32_t>(oversized_paragraph.size());
   options.document_byte_base = 0;
   options.anchor_document_byte_offset = oversized_paragraph.size() / 2;
-  options.paragraph_scratch_budget_bytes = 3 * 1024 * 1024;
+  options.paragraph_scratch_budget_bytes = 2 * 1024 * 1024;
   Window oversized_limited(plainroot_render_text_visual_window_create_v1(
       context.get(), &options));
   plainroot_render_text_visual_window_metrics_v1 oversized_metrics{};
@@ -190,7 +190,42 @@ int main() {
             oversized_metrics.source_bytes_scanned == 0 &&
             oversized_metrics.paragraph_scratch_bytes_estimate >
                 options.paragraph_scratch_budget_bytes,
-        "preflights worst-case paragraph analysis arrays before scanning");
+        "preflights mandatory paragraph arrays before scanning");
+
+  std::string alternating_text;
+  alternating_text.reserve(192 * 1024);
+  for (std::size_t index = 0; index < 64 * 1024; ++index) {
+    alternating_text.push_back('A');
+    alternating_text.append("\xd7\x90", 2);
+  }
+  options.paragraph.utf8 = alternating_text.data();
+  options.paragraph.utf8_length =
+      static_cast<std::uint32_t>(alternating_text.size());
+  options.document_byte_base = 0;
+  options.anchor_document_byte_offset = alternating_text.size() / 2;
+  options.extent_before = 128.0F;
+  options.extent_after = 128.0F;
+  options.output_budget_bytes = 1024 * 1024;
+  options.paragraph_scratch_budget_bytes = 64 * 1024 * 1024;
+  options.shaping_work_budget_bytes = 16 * 1024 * 1024;
+  Window alternating_window(plainroot_render_text_visual_window_create_v1(
+      context.get(), &options));
+  plainroot_render_text_visual_window_metrics_v1 alternating_metrics{};
+  alternating_metrics.struct_size = sizeof(alternating_metrics);
+  const bool alternating_metrics_valid = alternating_window != nullptr &&
+      plainroot_render_text_visual_window_get_metrics_v1(
+          alternating_window.get(), &alternating_metrics) != 0;
+  check(alternating_metrics_valid &&
+            alternating_metrics.status ==
+                PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK,
+        "shapes an alternating Latin and Hebrew paragraph within the budget");
+  check(alternating_metrics_valid &&
+            alternating_metrics.paragraph_scratch_bytes_estimate <
+                16 * 1024 * 1024,
+        "sizes project run storage to actual runs instead of source bytes");
+  check(alternating_metrics_valid &&
+            alternating_metrics.source_bytes_scanned == alternating_text.size(),
+        "reports the full validated paragraph source span");
 
   return failures == 0 ? 0 : 1;
 }
