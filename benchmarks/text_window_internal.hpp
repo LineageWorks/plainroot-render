@@ -25,6 +25,7 @@ struct Run final {
   FriBidiStrIndex visual_first = 0;
   std::uint32_t direction = PLAINROOT_RENDER_TEXT_LTR;
   std::uint32_t script_tag = 0;
+  std::size_t font_index = 0;
 };
 
 bool decode_utf8(const char *text, std::size_t length,
@@ -35,9 +36,13 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
                         const std::vector<FriBidiLevel> &levels,
                         std::uint32_t fallback_script, std::vector<Run> *runs,
                         std::size_t *script_scratch_bytes);
+bool assign_fallback_fonts(const plainroot_render_text_context *context,
+                           const std::vector<FriBidiChar> &logical,
+                           std::vector<Run> *runs);
 Layout shape_item(const plainroot_render_text_context *context,
                   const plainroot_render_text_layout_options_v1 *options,
                   std::size_t item_start, std::size_t item_end,
-                  std::uint32_t direction, std::uint32_t script_tag);
+                  std::uint32_t direction, std::uint32_t script_tag,
+                  std::size_t font_index = 0);
 
 } // namespace plainroot::render::prototype::detail

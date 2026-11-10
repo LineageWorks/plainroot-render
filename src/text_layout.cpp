@@ -1,6 +1,7 @@
 #include <plainroot/render/text.h>
 
 #include "text_internal.hpp"
+#include "text_font_fallback.hpp"
 
 #include <fribidi.h>
 #include <hb-ot.h>
@@ -125,45 +126,6 @@ class TextShapeProfileScope final {
   std::chrono::steady_clock::time_point started_;
   std::size_t glyphs_ = 0;
 };
-
-bool ignorable_for_font_coverage(uint32_t value) {
-  return value == 0x00ad || value == 0x034f || value == 0x061c ||
-         value == 0x115f || value == 0x1160 || value == 0x17b4 ||
-         value == 0x17b5 || value == 0x180e ||
-         (value >= 0x200b && value <= 0x200f) ||
-         (value >= 0x202a && value <= 0x202e) ||
-         (value >= 0x2060 && value <= 0x206f) || value == 0x3164 ||
-         value == 0xfeff || (value >= 0xfe00 && value <= 0xfe0f) ||
-         value == 0xffa0 || (value >= 0xfff0 && value <= 0xfff8) ||
-         (value >= 0x1bca0 && value <= 0x1bca3) ||
-         (value >= 0x1d173 && value <= 0x1d17a) ||
-         (value >= 0xe0000 && value <= 0xe0fff);
-}
-
-bool font_covers(const plainroot_render_text_font_data& font,
-                 const std::vector<FriBidiChar>& text, size_t begin,
-                 size_t end) {
-  HbFont hb_font(hb_font_create(font.face), hb_font_destroy);
-  if (hb_font.get() == hb_font_get_empty()) return false;
-  hb_ot_font_set_funcs(hb_font.get());
-  for (size_t index = begin; index < end; ++index) {
-    const auto codepoint = static_cast<uint32_t>(text[index]);
-    if (ignorable_for_font_coverage(codepoint)) continue;
-    hb_codepoint_t glyph = 0;
-    if (!hb_font_get_nominal_glyph(hb_font.get(), codepoint, &glyph) ||
-        glyph == 0)
-      return false;
-  }
-  return true;
-}
-
-size_t fallback_font_for(const plainroot_render_text_context* context,
-                         const std::vector<FriBidiChar>& text, size_t begin,
-                         size_t end) {
-  for (size_t index = 0; index < context->fonts.size(); ++index)
-    if (font_covers(*context->fonts[index], text, begin, end)) return index;
-  return 0;
-}
 
 /* Validate before handing text to HB, which otherwise replaces invalid UTF-8. */
 bool valid_run(const char* text, uint32_t length) {
@@ -460,8 +422,9 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
         for (size_t index = segment_first + 1; index < segment_end; ++index)
           segment_visual_first = std::min(segment_visual_first,
                                           logical_to_visual[index]);
-        const auto font_index = fallback_font_for(
-            context, logical, segment_first, segment_end);
+        const auto font_index =
+            plainroot::render::text_detail::fallback_font_for(
+                context, logical, segment_first, segment_end);
         runs.push_back({segment_first, segment_end, segment_visual_first, rtl,
                         script_tag, font_index});
         segment_first = segment_end;

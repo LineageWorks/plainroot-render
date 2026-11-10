@@ -1,6 +1,7 @@
 #include "text_window_prototype.hpp"
 #include "text_window_internal.hpp"
 
+#include "text_font_fallback.hpp"
 #include "text_internal.hpp"
 
 #include <fribidi.h>
@@ -156,16 +157,32 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
   return true;
 }
 
+bool assign_fallback_fonts(const plainroot_render_text_context *context,
+                           const std::vector<FriBidiChar> &logical,
+                           std::vector<Run> *runs) {
+  if (context == nullptr || context->fonts.empty() || runs == nullptr)
+    return false;
+  for (auto &run : *runs) {
+    if (run.first >= run.end || run.end > logical.size())
+      return false;
+    run.font_index =
+        text_detail::fallback_font_for(context, logical, run.first, run.end);
+  }
+  return true;
+}
+
 Layout shape_item(const plainroot_render_text_context *context,
                   const plainroot_render_text_layout_options_v1 *options,
                   std::size_t item_start, std::size_t item_end,
-                  std::uint32_t direction, std::uint32_t script_tag) {
-  if (context == nullptr || context->fonts.size() != 1 || options == nullptr ||
+                  std::uint32_t direction, std::uint32_t script_tag,
+                  std::size_t font_index) {
+  if (context == nullptr || context->fonts.empty() ||
+      font_index >= context->fonts.size() || options == nullptr ||
       item_end <= item_start || item_end > options->utf8_length ||
       item_end - item_start > static_cast<std::size_t>(INT_MAX))
     return {};
 
-  const auto &font_data = context->fonts.front();
+  const auto &font_data = context->fonts[font_index];
   auto layout = std::make_unique<plainroot_render_text_layout>();
   layout->font = font_data;
   layout->fonts = context->fonts;
@@ -257,7 +274,7 @@ Layout shape_item(const plainroot_render_text_context *context,
     glyph.advance_y = static_cast<float>(
         -static_cast<double>(positions[index].y_advance) * scale);
     layout->glyphs.push_back(glyph);
-    layout->glyph_font_indices.push_back(0);
+    layout->glyph_font_indices.push_back(font_index);
     layout->glyph_directions.push_back(direction);
 
     hb_glyph_extents_t ink{};

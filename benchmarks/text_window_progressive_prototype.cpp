@@ -49,11 +49,6 @@ ProgressiveWindowResult shape_progressive_visual_window(
         anchor_byte_offset < document_byte_base ||
         anchor_byte_offset > document_byte_base + options->utf8_length)
       return progressive;
-    if (context->fonts.size() != 1) {
-      result.status = Status::unsupported_font_set;
-      return progressive;
-    }
-
     const auto decode_started = Clock::now();
     std::vector<Codepoint> codepoints;
     std::vector<FriBidiChar> logical;
@@ -98,6 +93,10 @@ ProgressiveWindowResult shape_progressive_visual_window(
                                     options->script_tag, &runs,
                                     &script_scratch_bytes)) {
       result.status = Status::bidi_analysis_failed;
+      return progressive;
+    }
+    if (!detail::assign_fallback_fonts(context, logical, &runs)) {
+      result.status = Status::shaping_failed;
       return progressive;
     }
     result.bidi_itemization_ms =

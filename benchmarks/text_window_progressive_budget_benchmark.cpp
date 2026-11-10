@@ -2,11 +2,13 @@
 #include "text_window_progressive_internal.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -75,6 +77,105 @@ bool has_no_partial_output(const ProgressiveWindowResult &result) {
   return result.window.fragments.empty() && result.window.carets.empty() &&
          result.window.glyph_count == 0 &&
          result.window.output_bytes_estimate == 0;
+}
+
+struct GlyphRecord final {
+  std::uint32_t cluster = 0;
+  std::uint32_t glyph_id = 0;
+  std::uint64_t font_id = 0;
+  float x = 0.0F;
+  float y = 0.0F;
+  float advance_x = 0.0F;
+  float advance_y = 0.0F;
+};
+
+bool fallback_window_matches_full_layout(
+    const plainroot_render_text_layout *full,
+    const ProgressiveWindowResult &window, std::uint64_t document_byte_base) {
+  if (full == nullptr || window.window.status != Status::ok ||
+      window.window.fragments.empty())
+    return false;
+
+  float anchor_x = 0.0F;
+  bool found_anchor = false;
+  const auto caret_count =
+      plainroot_render_text_layout_caret_stop_count_v1(full);
+  for (std::size_t index = 0; index < caret_count; ++index) {
+    plainroot_render_text_caret_stop_v1 caret{};
+    caret.struct_size = sizeof(caret);
+    if (!plainroot_render_text_layout_caret_stop_v1(full, index, &caret))
+      return false;
+    if (caret.utf8_offset == 0 &&
+        caret.affinity == PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING) {
+      anchor_x = caret.x;
+      found_anchor = true;
+      break;
+    }
+  }
+  if (!found_anchor)
+    return false;
+
+  std::vector<GlyphRecord> expected;
+  std::vector<GlyphRecord> actual;
+  const auto full_count = plainroot_render_text_layout_glyph_count(full);
+  expected.reserve(full_count);
+  for (std::size_t index = 0; index < full_count; ++index) {
+    plainroot_render_text_glyph_v1 glyph{};
+    plainroot_render_text_font_v2 font{};
+    glyph.struct_size = sizeof(glyph);
+    font.struct_size = sizeof(font);
+    if (!plainroot_render_text_layout_glyph_v1(full, index, &glyph) ||
+        !plainroot_render_text_layout_glyph_font_v2(full, index, &font))
+      return false;
+    expected.push_back({glyph.cluster, glyph.glyph_id, font.font_id,
+                        glyph.x - anchor_x, glyph.y, glyph.advance_x,
+                        glyph.advance_y});
+  }
+
+  for (const auto &fragment : window.window.fragments) {
+    const auto count =
+        plainroot_render_text_layout_glyph_count(fragment.layout.get());
+    actual.reserve(actual.size() + count);
+    if (fragment.document_byte_start < document_byte_base)
+      return false;
+    const auto fragment_base = static_cast<std::uint32_t>(
+        fragment.document_byte_start - document_byte_base);
+    for (std::size_t index = 0; index < count; ++index) {
+      plainroot_render_text_glyph_v1 glyph{};
+      plainroot_render_text_font_v2 font{};
+      glyph.struct_size = sizeof(glyph);
+      font.struct_size = sizeof(font);
+      if (!plainroot_render_text_layout_glyph_v1(fragment.layout.get(), index,
+                                                 &glyph) ||
+          !plainroot_render_text_layout_glyph_font_v2(fragment.layout.get(),
+                                                      index, &font))
+        return false;
+      actual.push_back({fragment_base + glyph.cluster, glyph.glyph_id,
+                        font.font_id, glyph.x, glyph.y, glyph.advance_x,
+                        glyph.advance_y});
+    }
+  }
+
+  const auto order = [](const GlyphRecord &left, const GlyphRecord &right) {
+    return std::tie(left.cluster, left.glyph_id, left.x, left.font_id) <
+           std::tie(right.cluster, right.glyph_id, right.x, right.font_id);
+  };
+  std::sort(expected.begin(), expected.end(), order);
+  std::sort(actual.begin(), actual.end(), order);
+  if (actual.size() != expected.size())
+    return false;
+  constexpr float tolerance = 0.1F;
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    const auto &a = expected[index];
+    const auto &b = actual[index];
+    if (a.cluster != b.cluster || a.glyph_id != b.glyph_id ||
+        a.font_id != b.font_id || std::abs(a.x - b.x) > tolerance ||
+        std::abs(a.y - b.y) > tolerance ||
+        std::abs(a.advance_x - b.advance_x) > tolerance ||
+        std::abs(a.advance_y - b.advance_y) > tolerance)
+      return false;
+  }
+  return true;
 }
 
 bool find_partial_work_then_fallback(
@@ -197,15 +298,18 @@ bool verify_multi_font_fallback(const std::vector<char> &primary_font_bytes) {
   constexpr std::uint64_t fallback_document_base = 16384;
   const auto progressive = shape_progressive_visual_window(
       context.get(), &options, fallback_document_base, fallback_document_base,
-      PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, 64.0F, 64.0F, kOutputBudget,
-      kParagraphScratchBudget, kProgressiveShapingWorkBudget);
-  if (progressive.window.status != Status::unsupported_font_set ||
-      !has_no_partial_output(progressive)) {
-    std::cerr << "progressive multi-font fallback was not explicit and empty\n";
+      PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, 1024.0F, 1024.0F,
+      kOutputBudget, kParagraphScratchBudget, kProgressiveShapingWorkBudget);
+  if (progressive.window.status != Status::ok ||
+      !fallback_window_matches_full_layout(complete.get(), progressive,
+                                           fallback_document_base)) {
+    std::cerr
+        << "progressive multi-font window differs from full layout; status="
+        << static_cast<int>(progressive.window.status) << '\n';
     return false;
   }
-  std::cout << "fallback=multi-font status=unsupported_font_set "
-               "full_layout_fallback=yes partial_output=none\n";
+  std::cout << "fallback=multi-font status=ok full_layout_match=yes "
+               "font_ownership=verified partial_output=none\n";
   return true;
 }
 

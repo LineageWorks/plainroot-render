@@ -59,13 +59,22 @@ bool progressive_windows_match(const VisualWindowResult &left,
     for (std::size_t glyph_index = 0; glyph_index < a_count; ++glyph_index) {
       plainroot_render_text_glyph_v1 a_glyph{};
       plainroot_render_text_glyph_v1 b_glyph{};
+      plainroot_render_text_font_v2 a_font{};
+      plainroot_render_text_font_v2 b_font{};
       a_glyph.struct_size = sizeof(a_glyph);
       b_glyph.struct_size = sizeof(b_glyph);
+      a_font.struct_size = sizeof(a_font);
+      b_font.struct_size = sizeof(b_font);
       if (!plainroot_render_text_layout_glyph_v1(a.layout.get(), glyph_index,
                                                  &a_glyph) ||
           !plainroot_render_text_layout_glyph_v1(b.layout.get(), glyph_index,
                                                  &b_glyph) ||
+          !plainroot_render_text_layout_glyph_font_v2(a.layout.get(),
+                                                      glyph_index, &a_font) ||
+          !plainroot_render_text_layout_glyph_font_v2(b.layout.get(),
+                                                      glyph_index, &b_font) ||
           a_glyph.glyph_id != b_glyph.glyph_id ||
+          a_font.font_id != b_font.font_id ||
           a_glyph.cluster != b_glyph.cluster ||
           std::abs(a_glyph.x - b_glyph.x) > tolerance ||
           std::abs(a_glyph.y - b_glyph.y) > tolerance ||
@@ -114,9 +123,9 @@ bool make_progressive_candidate_window(
     return false;
 
   const auto shaping_started = Clock::now();
-  auto candidate =
-      detail::shape_item(context, options, item_start, item_end,
-                         paragraph_run.direction, paragraph_run.script_tag);
+  auto candidate = detail::shape_item(
+      context, options, item_start, item_end, paragraph_run.direction,
+      paragraph_run.script_tag, paragraph_run.font_index);
   *shape_ms +=
       std::chrono::duration<double, std::milli>(Clock::now() - shaping_started)
           .count();
@@ -219,9 +228,9 @@ bool make_progressive_candidate_window(
   if (!within_work_budget(selected_bytes))
     return false;
   const auto selected_started = Clock::now();
-  auto output_layout =
-      detail::shape_item(context, options, selected_start, selected_end,
-                         paragraph_run.direction, paragraph_run.script_tag);
+  auto output_layout = detail::shape_item(
+      context, options, selected_start, selected_end, paragraph_run.direction,
+      paragraph_run.script_tag, paragraph_run.font_index);
   *shape_ms +=
       std::chrono::duration<double, std::milli>(Clock::now() - selected_started)
           .count();
