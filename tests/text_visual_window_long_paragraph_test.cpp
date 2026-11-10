@@ -1,5 +1,7 @@
 #include <plainroot/render/text.h>
 
+#include "text_visual_window_compare.hpp"
+
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -220,6 +222,18 @@ int main() {
               viewport_metrics.caret_count > 0 &&
               viewport_metrics.glyph_count > 0,
           "returns visible fragments and caret stops after analysis reuse");
+
+    auto one_shot_options = options;
+    one_shot_options.anchor_document_byte_offset =
+        document_base + local_anchor;
+    one_shot_options.anchor_affinity = request.anchor_affinity;
+    Window one_shot(plainroot_render_text_visual_window_create_v1(
+        context.get(), &one_shot_options));
+    check(one_shot != nullptr,
+          "creates a one-shot reference for the reusable viewport");
+    check(one_shot && plainroot_render_test::windows_match(
+                           viewport.get(), one_shot.get()),
+          "reusable viewport matches one-shot fragments, glyphs, and carets");
   }
 
   return failures == 0 ? 0 : 1;
