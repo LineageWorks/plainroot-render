@@ -15,6 +15,7 @@
 namespace plainroot::render::prototype {
 using Clock = std::chrono::steady_clock;
 using detail::add_bytes;
+using detail::assign_fallback_fonts;
 using detail::Codepoint;
 using detail::copy_run_carets;
 using detail::grapheme_boundaries;
@@ -55,11 +56,6 @@ shape_visual_window(const plainroot_render_text_context *context,
         anchor_byte_offset < document_byte_base ||
         anchor_byte_offset > document_byte_base + options->utf8_length)
       return result;
-    if (context->fonts.size() != 1) {
-      result.status = Status::unsupported_font_set;
-      return result;
-    }
-
     const auto decode_started = Clock::now();
     std::vector<Codepoint> codepoints;
     std::vector<FriBidiChar> logical;
@@ -105,6 +101,10 @@ shape_visual_window(const plainroot_render_text_context *context,
       result.status = Status::bidi_analysis_failed;
       return result;
     }
+    if (!assign_fallback_fonts(context, logical, &runs)) {
+      result.status = Status::unsupported_font_set;
+      return result;
+    }
     result.bidi_itemization_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - bidi_started)
             .count();
@@ -135,7 +135,7 @@ shape_visual_window(const plainroot_render_text_context *context,
       const auto full_run_started = Clock::now();
       auto full_layout =
           detail::shape_item(context, options, run.byte_start, run.byte_end,
-                             run.direction, run.script_tag);
+                             run.direction, run.script_tag, run.font_index);
       result.full_run_shaping_ms += std::chrono::duration<double, std::milli>(
                                         Clock::now() - full_run_started)
                                         .count();
@@ -323,7 +323,8 @@ shape_visual_window(const plainroot_render_text_context *context,
       const auto item_started = Clock::now();
       auto layout =
           detail::shape_item(context, options, range.byte_start, range.byte_end,
-                             profile.run.direction, profile.run.script_tag);
+                             profile.run.direction, profile.run.script_tag,
+                             profile.run.font_index);
       result.item_shaping_ms +=
           std::chrono::duration<double, std::milli>(Clock::now() - item_started)
               .count();

@@ -91,10 +91,10 @@ struct GlyphRecord final {
 
 bool fallback_window_matches_full_layout(
     const plainroot_render_text_layout *full,
-    const ProgressiveWindowResult &window, std::uint64_t document_byte_base,
+    const VisualWindowResult &window, std::uint64_t document_byte_base,
     std::size_t anchor_local) {
-  if (full == nullptr || window.window.status != Status::ok ||
-      window.window.fragments.empty())
+  if (full == nullptr || window.status != Status::ok ||
+      window.fragments.empty())
     return false;
 
   float anchor_x = 0.0F;
@@ -133,7 +133,7 @@ bool fallback_window_matches_full_layout(
                         glyph.advance_y});
   }
 
-  for (const auto &fragment : window.window.fragments) {
+  for (const auto &fragment : window.fragments) {
     const auto count =
         plainroot_render_text_layout_glyph_count(fragment.layout.get());
     actual.reserve(actual.size() + count);
@@ -315,7 +315,7 @@ bool verify_multi_font_fallback(const std::vector<char> &primary_font_bytes) {
         PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, 1024.0F, 1024.0F,
         kOutputBudget, kParagraphScratchBudget, kProgressiveShapingWorkBudget);
     if (progressive.window.status != Status::ok ||
-        !fallback_window_matches_full_layout(reference.get(), progressive,
+        !fallback_window_matches_full_layout(reference.get(), progressive.window,
                                              fallback_document_base, 0)) {
       std::cerr << name
                 << " progressive window differs from full layout; status="
@@ -323,6 +323,21 @@ bool verify_multi_font_fallback(const std::vector<char> &primary_font_bytes) {
       return false;
     }
     std::cout << "fallback_case=" << name << " full_layout_match=yes\n";
+
+    const auto visual = shape_visual_window(
+        context.get(), &options, fallback_document_base, fallback_document_base,
+        PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, 1024.0F, 1024.0F,
+        kOutputBudget, kParagraphScratchBudget);
+    if (visual.status != Status::ok ||
+        !fallback_window_matches_full_layout(reference.get(), visual,
+                                             fallback_document_base, 0)) {
+      std::cerr << name
+                << " visual window differs from full layout; status="
+                << static_cast<int>(visual.status) << '\n';
+      return false;
+    }
+    std::cout << "visual_fallback_case=" << name
+              << " full_layout_match=yes\n";
     return true;
   };
 

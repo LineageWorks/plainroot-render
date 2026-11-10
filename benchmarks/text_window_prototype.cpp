@@ -185,7 +185,7 @@ Layout shape_item(const plainroot_render_text_context *context,
   const auto &font_data = context->fonts[font_index];
   auto layout = std::make_unique<plainroot_render_text_layout>();
   layout->font = font_data;
-  layout->fonts = context->fonts;
+  layout->fonts.push_back(font_data);
   layout->text.assign(options->utf8 + item_start, item_end - item_start);
 
   HbFont font(hb_font_create(font_data->face), hb_font_destroy);
@@ -274,7 +274,9 @@ Layout shape_item(const plainroot_render_text_context *context,
     glyph.advance_y = static_cast<float>(
         -static_cast<double>(positions[index].y_advance) * scale);
     layout->glyphs.push_back(glyph);
-    layout->glyph_font_indices.push_back(font_index);
+    // Fragment layouts retain only the selected face in layout->fonts.
+    // Glyph font indices are local to that list, not the parent context.
+    layout->glyph_font_indices.push_back(0);
     layout->glyph_directions.push_back(direction);
 
     hb_glyph_extents_t ink{};
