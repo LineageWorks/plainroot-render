@@ -1,7 +1,7 @@
 project(
   'plainroot-render',
   'cpp',
-  version: '0.9.0',
+  version: '0.10.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -23,6 +23,7 @@ render_library = library(
   'src/text.cpp',
   'src/text_layout.cpp',
   'src/text_layout_ascii_summary.cpp',
+  'src/text_layout_uniform_summary.cpp',
   'src/text_caret.cpp',
   'src/text_paragraph.cpp',
   dependencies: [harfbuzz_dep, fribidi_dep, icu_dep, icu_uc_dep],
@@ -112,6 +113,17 @@ text_ascii_summary_tests = executable(
   ),
 )
 test('render cached ASCII paragraph summary windows', text_ascii_summary_tests)
+
+text_uniform_summary_tests = executable(
+  'plainroot-render-text-uniform-summary-tests',
+  'tests/text_uniform_summary_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render cached uniform Unicode paragraph summary windows',
+     text_uniform_summary_tests)
 
 if get_option('build_text_benchmark')
   executable(

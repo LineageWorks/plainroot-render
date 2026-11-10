@@ -6,6 +6,7 @@
 #include <hb-ot.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -35,6 +36,28 @@ inline bool font_covers(const plainroot_render_text_font_data &font,
   hb_ot_font_set_funcs(hb_font.get());
   for (std::size_t index = begin; index < end; ++index) {
     const auto codepoint = static_cast<std::uint32_t>(text[index]);
+    if (ignorable_for_font_coverage(codepoint))
+      continue;
+    hb_codepoint_t glyph = 0;
+    if (!hb_font_get_nominal_glyph(hb_font.get(), codepoint, &glyph) ||
+        glyph == 0)
+      return false;
+  }
+  return true;
+}
+
+inline bool font_covers_codepoints(const plainroot_render_text_font_data &font,
+                                   const std::uint32_t *codepoints,
+                                   std::size_t count) {
+  using HbFont = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
+  if (codepoints == nullptr || count == 0)
+    return false;
+  HbFont hb_font(hb_font_create(font.face), hb_font_destroy);
+  if (hb_font.get() == hb_font_get_empty())
+    return false;
+  hb_ot_font_set_funcs(hb_font.get());
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto codepoint = codepoints[index];
     if (ignorable_for_font_coverage(codepoint))
       continue;
     hb_codepoint_t glyph = 0;

@@ -126,6 +126,33 @@ typedef struct plainroot_render_text_layout_options_v3 {
   plainroot_render_text_ascii_summary_v1 paragraph_summary;
 } plainroot_render_text_layout_options_v3;
 
+/* Exact whole-paragraph facts for a bounded slice of a uniformly directed,
+ * single-script UTF-8 paragraph. codepoints is a sorted, unique list of every
+ * Unicode scalar value in the complete paragraph. The caller keeps it tied to
+ * the same document revision as the slice. */
+typedef struct plainroot_render_text_uniform_paragraph_summary_v1 {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint32_t direction;
+  uint32_t script_tag;
+  uint64_t paragraph_byte_length;
+  uint64_t source_slice_byte_offset;
+  const uint32_t *codepoints;
+  size_t codepoint_count;
+} plainroot_render_text_uniform_paragraph_summary_v1;
+
+#define PLAINROOT_RENDER_TEXT_UNIFORM_PARAGRAPH_SUMMARY_V1 1u
+
+/* V4 uses the cached paragraph direction, script, and scalar set to shape a
+ * bounded slice with one face that covers the whole paragraph. Mixed-direction
+ * or mixed-script paragraphs require a richer paragraph index and are
+ * rejected by this contract. */
+typedef struct plainroot_render_text_layout_options_v4 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v2 base;
+  plainroot_render_text_uniform_paragraph_summary_v1 paragraph_summary;
+} plainroot_render_text_layout_options_v4;
+
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
@@ -287,6 +314,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_v3(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v3 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_v4(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v4 *options);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(
