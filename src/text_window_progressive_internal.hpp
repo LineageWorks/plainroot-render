@@ -18,6 +18,7 @@ struct ProgressiveRunRef final {
   std::uint32_t first_and_direction = 0;
   std::uint32_t end = 0;
   std::uint32_t visual_first = 0;
+  std::uint32_t script_tag = 0;
 };
 
 /* Reusable analysis of one immutable, caller-owned UTF-8 paragraph. The
@@ -40,7 +41,9 @@ struct ProgressiveParagraphAnalysis final {
   std::vector<FriBidiChar> logical;
   std::vector<std::uint32_t> graphemes;
   std::vector<ProgressiveRunRef> runs;
+  std::vector<std::uint32_t> logical_run_order;
   std::vector<std::uint32_t> run_index_by_codepoint;
+  // Used while resolving scripts, then released before the handle is exposed.
   std::vector<std::uint32_t> script_scratch;
 };
 
@@ -51,6 +54,10 @@ void analyze_progressive_visual_paragraph(
     std::size_t paragraph_scratch_budget_bytes,
     ProgressiveParagraphAnalysis *analysis) noexcept;
 
+bool build_progressive_run_lookup(
+    ProgressiveParagraphAnalysis *analysis,
+    std::size_t scratch_budget_bytes) noexcept;
+
 ProgressiveWindowResult shape_progressive_visual_paragraph_window(
     const ProgressiveParagraphAnalysis &paragraph,
     std::uint64_t anchor_document_byte_offset,
@@ -58,7 +65,7 @@ ProgressiveWindowResult shape_progressive_visual_paragraph_window(
     std::size_t output_budget_bytes, std::size_t scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes);
 
-static_assert(sizeof(ProgressiveRunRef) == 3 * sizeof(std::uint32_t));
+static_assert(sizeof(ProgressiveRunRef) == 4 * sizeof(std::uint32_t));
 
 enum class IcuBidiStatus { ok, resource_limit, failed };
 
@@ -107,9 +114,9 @@ ProgressiveWindowResult shape_progressive_visual_runs(
     const std::vector<ProgressiveRunRef> &runs,
     const std::vector<detail::Codepoint> &codepoints,
     const std::vector<FriBidiChar> &logical,
-    const std::vector<std::uint32_t> &script_scratch,
     std::size_t source_byte_length,
     const std::vector<std::uint32_t> &graphemes,
+    const std::vector<std::uint32_t> &logical_run_order,
     const std::vector<std::uint32_t> &run_index_by_codepoint,
     std::size_t output_budget_bytes, std::size_t scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes);

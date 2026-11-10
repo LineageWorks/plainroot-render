@@ -200,48 +200,26 @@ void analyze_progressive_visual_paragraph(
       return;
     }
 
-    std::size_t run_map_bytes = 0;
-    if (!add_array_bytes(analysis->codepoints.size(), sizeof(std::uint32_t),
-                         &run_map_bytes) ||
-        run_map_bytes > paragraph_scratch_budget_bytes -
-                            analysis->retained_scratch_bytes) {
-      analysis->status = Status::resource_limit;
-      analysis->peak_analysis_scratch_bytes = std::max(
-          analysis->peak_analysis_scratch_bytes,
-          analysis->retained_scratch_bytes + run_map_bytes);
+    if (!build_progressive_run_lookup(analysis,
+                                      paragraph_scratch_budget_bytes)) {
       return;
     }
-    analysis->run_index_by_codepoint.reserve(analysis->codepoints.size());
-    analysis->run_index_by_codepoint.resize(
-        analysis->codepoints.size(), UINT32_MAX);
-    for (std::size_t run_index = 0; run_index < analysis->runs.size();
-         ++run_index) {
-      const auto &run = analysis->runs[run_index];
-      const std::size_t first = run.first_and_direction & 0x7fffffffU;
-      const std::size_t end = run.end;
-      if (first >= end || end > analysis->run_index_by_codepoint.size() ||
-          run_index > UINT32_MAX) {
-        analysis->status = Status::bidi_analysis_failed;
-        return;
-      }
-      for (std::size_t index = first; index < end; ++index) {
-        auto &mapped_run = analysis->run_index_by_codepoint[index];
-        if (mapped_run != UINT32_MAX) {
-          analysis->status = Status::bidi_analysis_failed;
-          return;
-        }
-        mapped_run = static_cast<std::uint32_t>(run_index);
-      }
-    }
-    if (std::find(analysis->run_index_by_codepoint.begin(),
-                  analysis->run_index_by_codepoint.end(), UINT32_MAX) !=
-        analysis->run_index_by_codepoint.end()) {
-      analysis->status = Status::bidi_analysis_failed;
-      return;
-    }
-    const auto map_capacity_bytes =
-        vector_capacity_bytes(analysis->run_index_by_codepoint);
-    if (!add_bytes(map_capacity_bytes, &analysis->retained_scratch_bytes)) {
+
+    std::vector<std::uint32_t>().swap(analysis->script_scratch);
+    analysis->retained_scratch_bytes = 0;
+    const std::size_t retained_capacities[] = {
+        vector_capacity_bytes(analysis->codepoints),
+        vector_capacity_bytes(analysis->logical),
+        vector_capacity_bytes(analysis->graphemes),
+        vector_capacity_bytes(analysis->runs),
+        vector_capacity_bytes(analysis->logical_run_order),
+        vector_capacity_bytes(analysis->run_index_by_codepoint),
+    };
+    bool retained_capacity_overflow = false;
+    for (const auto capacity : retained_capacities)
+      retained_capacity_overflow |=
+          !add_bytes(capacity, &analysis->retained_scratch_bytes);
+    if (retained_capacity_overflow) {
       analysis->status = Status::resource_limit;
       return;
     }

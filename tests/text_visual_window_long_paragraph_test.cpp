@@ -236,5 +236,32 @@ int main() {
           "reusable viewport matches one-shot fragments, glyphs, and carets");
   }
 
+  std::string ascii_paragraph(900'000, 'A');
+  auto ascii_options = paragraph_options;
+  ascii_options.paragraph.utf8 = ascii_paragraph.data();
+  ascii_options.paragraph.utf8_length =
+      static_cast<std::uint32_t>(ascii_paragraph.size());
+  Paragraph ascii_analysis(plainroot_render_text_visual_paragraph_create_v1(
+      context.get(), &ascii_options));
+  check(ascii_analysis != nullptr,
+        "creates reusable analysis for a long single-script paragraph");
+  if (ascii_analysis) {
+    plainroot_render_text_visual_paragraph_metrics_v1 ascii_metrics{};
+    ascii_metrics.struct_size = sizeof(ascii_metrics);
+    const bool ascii_metrics_valid =
+        plainroot_render_text_visual_paragraph_get_metrics_v1(
+            ascii_analysis.get(), &ascii_metrics) != 0;
+    check(ascii_metrics_valid &&
+              ascii_metrics.status == PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK &&
+              ascii_metrics.visual_run_count == 1,
+          "indexes a 900,000-byte single-script paragraph as one visual run");
+    check(ascii_metrics_valid &&
+              ascii_metrics.retained_scratch_bytes < 16 * 1024 * 1024,
+          "retains a run-sized lookup index instead of one entry per codepoint");
+    if (ascii_metrics_valid)
+      std::cout << "single_script_retained_scratch_bytes="
+                << ascii_metrics.retained_scratch_bytes << '\n';
+  }
+
   return failures == 0 ? 0 : 1;
 }

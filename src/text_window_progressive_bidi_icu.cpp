@@ -60,6 +60,7 @@ std::uint32_t resolved_script(std::uint32_t scalar,
 
 bool append_visual_script_run(std::size_t first, std::size_t end,
                               UBiDiDirection direction,
+                              std::uint32_t script_tag,
                               std::size_t *next_visual_first,
                               std::vector<ProgressiveRunRef> *runs) {
   if (first >= end || end > INT_MAX || first > INT_MAX ||
@@ -71,7 +72,7 @@ bool append_visual_script_run(std::size_t first, std::size_t end,
   const auto encoded_first = static_cast<std::uint32_t>(first) |
                              (direction == UBIDI_RTL ? 0x80000000U : 0U);
   runs->push_back({encoded_first, static_cast<std::uint32_t>(end),
-                   static_cast<std::uint32_t>(*next_visual_first)});
+                   static_cast<std::uint32_t>(*next_visual_first), script_tag});
   *next_visual_first += end - first;
   return true;
 }
@@ -251,8 +252,8 @@ IcuBidiStatus build_progressive_runs_icu(
                  (*script_scratch)[segment_end] == script)
             ++segment_end;
           if (!append_visual_script_run(segment_first, segment_end,
-                                        bidi_direction, &next_visual_first,
-                                        runs))
+                                        bidi_direction, script,
+                                        &next_visual_first, runs))
             return IcuBidiStatus::failed;
           segment_first = segment_end;
         }
@@ -264,8 +265,8 @@ IcuBidiStatus build_progressive_runs_icu(
                  (*script_scratch)[segment_first - 1] == script)
             --segment_first;
           if (!append_visual_script_run(segment_first, segment_end,
-                                        bidi_direction, &next_visual_first,
-                                        runs))
+                                        bidi_direction, script,
+                                        &next_visual_first, runs))
             return IcuBidiStatus::failed;
           segment_end = segment_first;
         }

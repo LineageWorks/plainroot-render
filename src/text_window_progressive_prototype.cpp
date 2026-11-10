@@ -58,9 +58,10 @@ ProgressiveWindowResult shape_progressive_visual_paragraph_window(
   progressive = shape_progressive_visual_runs(
       paragraph.context, &options, paragraph.document_byte_base, anchor_local,
       anchor_affinity, extent_before, extent_after, paragraph.runs,
-      paragraph.codepoints, paragraph.logical, paragraph.script_scratch,
-      paragraph.source_byte_length, paragraph.graphemes,
-      paragraph.run_index_by_codepoint, output_budget_bytes,
+      paragraph.codepoints, paragraph.logical, paragraph.source_byte_length,
+      paragraph.graphemes,
+      paragraph.logical_run_order, paragraph.run_index_by_codepoint,
+      output_budget_bytes,
       scratch_budget_bytes, shaping_work_budget_bytes,
       paragraph.retained_scratch_bytes);
   progressive.progressive_window_ms =
