@@ -186,7 +186,16 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
       const std::size_t byte_end = end < codepoints.size()
           ? codepoints[end].byte_start
           : source_byte_length;
-      runs->push_back({first, end, byte_start, byte_end, visual_first,
+      if (first > UINT32_MAX || end > UINT32_MAX ||
+          byte_start > UINT32_MAX || byte_end > UINT32_MAX ||
+          visual_first < 0 ||
+          static_cast<std::uint64_t>(visual_first) > UINT32_MAX)
+        return false;
+      runs->push_back({static_cast<std::uint32_t>(first),
+                       static_cast<std::uint32_t>(end),
+                       static_cast<std::uint32_t>(byte_start),
+                       static_cast<std::uint32_t>(byte_end),
+                       static_cast<std::uint32_t>(visual_first),
                        rtl ? PLAINROOT_RENDER_TEXT_RTL : PLAINROOT_RENDER_TEXT_LTR,
                        script});
       first = end;

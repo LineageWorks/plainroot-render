@@ -30,8 +30,11 @@ bool assign_fallback_fonts(const plainroot_render_text_context *context,
   for (auto &run : *runs) {
     if (run.first >= run.end || run.end > logical.size())
       return false;
-    run.font_index =
-        text_detail::fallback_font_for(context, logical, run.first, run.end);
+    const auto font_index = text_detail::fallback_font_for(
+        context, logical, run.first, run.end);
+    if (font_index >= context->fonts.size() || font_index > UINT32_MAX)
+      return false;
+    run.font_index = static_cast<std::uint32_t>(font_index);
   }
   return true;
 }

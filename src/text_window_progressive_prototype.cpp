@@ -40,7 +40,7 @@ bool paragraph_analysis_scratch_upper_bound(std::size_t source_bytes,
   const std::size_t arrays[] = {
       sizeof(Codepoint), sizeof(FriBidiChar), sizeof(std::uint32_t),
       sizeof(FriBidiCharType), sizeof(FriBidiBracketType),
-      sizeof(FriBidiStrIndex), sizeof(FriBidiStrIndex), sizeof(FriBidiLevel),
+      sizeof(FriBidiStrIndex), sizeof(FriBidiLevel),
       sizeof(std::uint32_t),
   };
   for (const auto element_size : arrays)
@@ -56,14 +56,13 @@ bool reserve_analysis_storage(
     std::vector<FriBidiCharType> *bidi_types,
     std::vector<FriBidiBracketType> *bracket_types,
     std::vector<FriBidiStrIndex> *logical_to_visual,
-    std::vector<FriBidiStrIndex> *visual_to_logical,
     std::vector<FriBidiLevel> *levels,
     std::vector<std::uint32_t> *script_scratch, std::size_t *capacity_bytes) {
   if (source_bytes == std::numeric_limits<std::size_t>::max() ||
       codepoints == nullptr || logical == nullptr || graphemes == nullptr ||
       bidi_types == nullptr || bracket_types == nullptr ||
-      logical_to_visual == nullptr || visual_to_logical == nullptr ||
-      levels == nullptr || script_scratch == nullptr ||
+      logical_to_visual == nullptr || levels == nullptr ||
+      script_scratch == nullptr ||
       capacity_bytes == nullptr)
     return false;
   try {
@@ -73,7 +72,6 @@ bool reserve_analysis_storage(
     bidi_types->reserve(codepoint_count);
     bracket_types->reserve(codepoint_count);
     logical_to_visual->reserve(codepoint_count);
-    visual_to_logical->reserve(codepoint_count);
     levels->reserve(codepoint_count);
     script_scratch->reserve(codepoint_count);
   } catch (...) {
@@ -88,7 +86,6 @@ bool reserve_analysis_storage(
       vector_capacity_bytes(*bidi_types),
       vector_capacity_bytes(*bracket_types),
       vector_capacity_bytes(*logical_to_visual),
-      vector_capacity_bytes(*visual_to_logical),
       vector_capacity_bytes(*levels),
       vector_capacity_bytes(*script_scratch),
   };
@@ -123,19 +120,16 @@ bool resolve_bidi(const std::vector<FriBidiChar> &logical,
                   std::vector<FriBidiCharType> *bidi_types,
                   std::vector<FriBidiBracketType> *bracket_types,
                   std::vector<FriBidiStrIndex> *logical_to_visual,
-                  std::vector<FriBidiStrIndex> *visual_to_logical,
                   std::vector<FriBidiLevel> *levels) {
   if (logical.empty() || logical.size() > static_cast<std::size_t>(INT_MAX) ||
       base_direction == nullptr || bidi_types == nullptr ||
       bracket_types == nullptr || logical_to_visual == nullptr ||
-      visual_to_logical == nullptr || levels == nullptr ||
-      bidi_types->size() != logical.size() ||
+      levels == nullptr || bidi_types->size() != logical.size() ||
       bracket_types->size() != logical.size())
     return false;
 
   const auto length = static_cast<FriBidiStrIndex>(logical.size());
   logical_to_visual->resize(logical.size());
-  visual_to_logical->resize(logical.size());
   levels->resize(logical.size());
 
   if (fribidi_get_par_embedding_levels_ex(
@@ -144,22 +138,36 @@ bool resolve_bidi(const std::vector<FriBidiChar> &logical,
     return false;
 
   for (FriBidiStrIndex index = 0; index < length; ++index)
-    (*visual_to_logical)[static_cast<std::size_t>(index)] = index;
+    (*logical_to_visual)[static_cast<std::size_t>(index)] = index;
   constexpr FriBidiFlags flags =
       static_cast<FriBidiFlags>(FRIBIDI_FLAGS_DEFAULT | FRIBIDI_FLAGS_ARABIC);
   if (fribidi_reorder_line(flags, bidi_types->data(), length, 0,
                            *base_direction, levels->data(), nullptr,
-                           visual_to_logical->data()) == 0)
+                           logical_to_visual->data()) == 0)
     return false;
 
-  std::fill(logical_to_visual->begin(), logical_to_visual->end(), -1);
-  for (FriBidiStrIndex visual = 0; visual < length; ++visual) {
-    const FriBidiStrIndex logical_index =
-        (*visual_to_logical)[static_cast<std::size_t>(visual)];
-    if (logical_index < 0 || logical_index >= length)
-      return false;
-    (*logical_to_visual)[static_cast<std::size_t>(logical_index)] = visual;
+  // FriBidi writes visual -> logical indices. Validate the permutation, then
+  // invert it in place so later itemization can use logical -> visual indices
+  // without retaining a second codepoint-sized array.
+  for (const FriBidiStrIndex value : *logical_to_visual)
+    if (value < 0 || value >= length) return false;
+  for (FriBidiStrIndex start = 0; start < length; ++start) {
+    FriBidiStrIndex current = start;
+    FriBidiStrIndex next =
+        (*logical_to_visual)[static_cast<std::size_t>(current)];
+    if (next < 0) continue;
+    while (next != start) {
+      if (next < 0 || next >= length) return false;
+      const auto next_index = static_cast<std::size_t>(next);
+      const FriBidiStrIndex following = (*logical_to_visual)[next_index];
+      if (following < 0 || following >= length) return false;
+      (*logical_to_visual)[next_index] = -current - 1;
+      current = next;
+      next = following;
+    }
+    (*logical_to_visual)[static_cast<std::size_t>(start)] = -current - 1;
   }
+  for (auto &visual : *logical_to_visual) visual = -visual - 1;
   return true;
 }
 
@@ -211,7 +219,6 @@ ProgressiveWindowResult shape_progressive_visual_window(
     std::vector<FriBidiCharType> bidi_types;
     std::vector<FriBidiBracketType> bracket_types;
     std::vector<FriBidiStrIndex> logical_to_visual;
-    std::vector<FriBidiStrIndex> visual_to_logical;
     std::vector<FriBidiLevel> levels;
     std::vector<Run> runs;
     std::vector<std::uint32_t> script_scratch;
@@ -235,8 +242,7 @@ ProgressiveWindowResult shape_progressive_visual_window(
     if (!reserve_analysis_storage(options->utf8_length, codepoint_count,
                                   &codepoints, &logical,
                                   &graphemes, &bidi_types, &bracket_types,
-                                  &logical_to_visual, &visual_to_logical,
-                                  &levels, &script_scratch,
+                                  &logical_to_visual, &levels, &script_scratch,
                                   &base_scratch) ||
         base_scratch > paragraph_scratch_budget_bytes) {
       result.status = Status::resource_limit;
@@ -288,7 +294,7 @@ ProgressiveWindowResult shape_progressive_visual_window(
       return progressive;
     }
     if (!resolve_bidi(logical, &base_direction, &bidi_types, &bracket_types,
-                      &logical_to_visual, &visual_to_logical, &levels)) {
+                      &logical_to_visual, &levels)) {
       result.status = Status::bidi_analysis_failed;
       return progressive;
     }
@@ -322,7 +328,6 @@ ProgressiveWindowResult shape_progressive_visual_window(
         vector_capacity_bytes(bidi_types),
         vector_capacity_bytes(bracket_types),
         vector_capacity_bytes(logical_to_visual),
-        vector_capacity_bytes(visual_to_logical),
         vector_capacity_bytes(levels),
         vector_capacity_bytes(runs),
         vector_capacity_bytes(script_scratch),

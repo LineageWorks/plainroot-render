@@ -127,8 +127,10 @@ shape_logical_range(const plainroot_render_text_context *context,
     std::size_t retained_bytes = 0;
     for (std::size_t index = 0; index < runs.size(); ++index) {
       const auto &run = runs[index];
-      const std::size_t item_start = std::max(range_start, run.byte_start);
-      const std::size_t item_end = std::min(range_end, run.byte_end);
+      const std::size_t item_start =
+          std::max(range_start, static_cast<std::size_t>(run.byte_start));
+      const std::size_t item_end =
+          std::min(range_end, static_cast<std::size_t>(run.byte_end));
       if (item_start >= item_end)
         continue;
       const std::size_t item_bytes = item_end - item_start;

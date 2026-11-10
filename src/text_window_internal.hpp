@@ -16,15 +16,17 @@ struct Codepoint final {
 };
 
 struct Run final {
-  std::size_t first = 0;
-  std::size_t end = 0;
-  std::size_t byte_start = 0;
-  std::size_t byte_end = 0;
-  FriBidiStrIndex visual_first = 0;
+  std::uint32_t first = 0;
+  std::uint32_t end = 0;
+  std::uint32_t byte_start = 0;
+  std::uint32_t byte_end = 0;
+  std::uint32_t visual_first = 0;
   std::uint32_t direction = PLAINROOT_RENDER_TEXT_LTR;
   std::uint32_t script_tag = 0;
-  std::size_t font_index = 0;
+  std::uint32_t font_index = 0;
 };
+
+static_assert(sizeof(Run) == 8 * sizeof(std::uint32_t));
 
 bool decode_utf8(const char *text, std::size_t length,
                  std::size_t codepoint_count,
