@@ -174,6 +174,19 @@ typedef struct plainroot_render_text_layout_options_v5 {
 
 #define PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 (160u * 1024u)
 
+/* V6 applies bounded HarfBuzz context to ordinary mixed-script layout. The
+ * renderer resolves bidi and fallback runs for base.base.utf8; each run is
+ * shaped with its matching range in shaping_context_utf8. The caller supplies
+ * the paragraph base direction and keeps context from the same source
+ * revision. This does not resolve bidi against text outside base.base.utf8. */
+typedef struct plainroot_render_text_layout_options_v6 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v2 base;
+  const char *shaping_context_utf8;
+  uint32_t shaping_context_utf8_length;
+  uint32_t shaping_context_item_offset;
+} plainroot_render_text_layout_options_v6;
+
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
@@ -471,6 +484,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_v5(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v5 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_v6(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v6 *options);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(

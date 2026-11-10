@@ -166,6 +166,45 @@ bool valid_run(const char* text, uint32_t length) {
   return true;
 }
 
+bool valid_shaping_context(const char *text, uint32_t length) {
+  if (text == nullptr || length == 0 ||
+      length > PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1)
+    return false;
+  for (uint32_t index = 0; index < length;) {
+    const auto first = static_cast<unsigned char>(text[index++]);
+    uint32_t codepoint = first;
+    unsigned extra = 0;
+    uint32_t minimum = 0;
+    if (first >= 0xc2 && first <= 0xdf) {
+      codepoint &= 0x1f;
+      extra = 1;
+      minimum = 0x80;
+    } else if (first >= 0xe0 && first <= 0xef) {
+      codepoint &= 0x0f;
+      extra = 2;
+      minimum = 0x800;
+    } else if (first >= 0xf0 && first <= 0xf4) {
+      codepoint &= 0x07;
+      extra = 3;
+      minimum = 0x10000;
+    } else if (first >= 0x80) {
+      return false;
+    }
+    if (extra > length - index) return false;
+    for (unsigned continuation = 0; continuation < extra; ++continuation) {
+      const auto byte = static_cast<unsigned char>(text[index++]);
+      if ((byte & 0xc0) != 0x80) return false;
+      codepoint = (codepoint << 6) | (byte & 0x3f);
+    }
+    if (codepoint < minimum || codepoint > 0x10ffff ||
+        (codepoint >= 0xd800 && codepoint <= 0xdfff) || codepoint == 0 ||
+        codepoint == '\r' || codepoint == '\n' || codepoint == 0x2028 ||
+        codepoint == 0x2029)
+      return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 extern "C" {
@@ -340,13 +379,28 @@ static plainroot_render_text_layout* create_shaped_layout(
   }
 }
 
-plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
+static plainroot_render_text_layout* create_text_layout_with_context_v1(
     const plainroot_render_text_context* context,
-    const plainroot_render_text_layout_options_v1* options) {
+    const plainroot_render_text_layout_options_v1* options,
+    const char *shaping_context_utf8,
+    uint32_t shaping_context_utf8_length,
+    uint32_t shaping_context_item_offset) {
   if (context == nullptr || context->fonts.empty() || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
           static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+      (shaping_context_utf8 == nullptr &&
+       (shaping_context_utf8_length != 0 ||
+        shaping_context_item_offset != 0)) ||
+      (shaping_context_utf8 != nullptr &&
+       (!valid_shaping_context(shaping_context_utf8,
+                               shaping_context_utf8_length) ||
+        shaping_context_item_offset > shaping_context_utf8_length ||
+        options->utf8_length > shaping_context_utf8_length -
+                                   shaping_context_item_offset ||
+        (options->utf8_length != 0 &&
+         std::memcmp(shaping_context_utf8 + shaping_context_item_offset,
+                     options->utf8, options->utf8_length) != 0))) ||
       !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
       options->font_size > 4096.0F ||
       (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
@@ -355,7 +409,10 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
     return nullptr;
 
   if (options->utf8_length == 0)
-    return create_shaped_layout(context->fonts.front(), options);
+    return create_shaped_layout(context->fonts.front(), options,
+                                shaping_context_utf8,
+                                shaping_context_utf8_length,
+                                shaping_context_item_offset);
 
   try {
     struct Codepoint {
@@ -466,7 +523,9 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
     if (runs.size() == 1 && !runs.front().rtl &&
         options->direction == PLAINROOT_RENDER_TEXT_LTR)
       return create_shaped_layout(context->fonts[runs.front().font_index],
-                                  options);
+                                  options, shaping_context_utf8,
+                                  shaping_context_utf8_length,
+                                  shaping_context_item_offset);
 
     auto layout = std::make_unique<plainroot_render_text_layout>();
     layout->font = context->fonts.front();
@@ -497,7 +556,12 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
       std::unique_ptr<plainroot_render_text_layout, decltype(
           &plainroot_render_text_layout_destroy)> shaped(
               create_shaped_layout(context->fonts[run.font_index],
-                                   &run_options),
+                                   &run_options, shaping_context_utf8,
+                                   shaping_context_utf8_length,
+                                   shaping_context_utf8 == nullptr
+                                       ? 0
+                                       : shaping_context_item_offset +
+                                             static_cast<uint32_t>(byte_start)),
               plainroot_render_text_layout_destroy);
       if (shaped == nullptr) return nullptr;
 
@@ -554,6 +618,12 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
   } catch (...) {
     return nullptr;
   }
+}
+
+plainroot_render_text_layout *plainroot_render_text_layout_create_v1(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options) {
+  return create_text_layout_with_context_v1(context, options, nullptr, 0, 0);
 }
 
 static bool apply_text_layout_options_v2(
@@ -648,10 +718,64 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v2(
     for (const auto& font : context->fonts)
       weighted.fonts.push_back(
           plainroot_render_text_font_with_weight(font, options->font_weight));
-    auto* layout = plainroot_render_text_layout_create_v1(&weighted,
-                                                           &options->base);
+    auto* layout = create_text_layout_with_context_v1(
+        &weighted, &options->base, nullptr, 0, 0);
     if (layout == nullptr) return nullptr;
     if (!apply_text_layout_options_v2(layout, options)) {
+      plainroot_render_text_layout_destroy(layout);
+      return nullptr;
+    }
+    return layout;
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+plainroot_render_text_layout *plainroot_render_text_layout_create_v6(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v6 *options) {
+  if (context == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      options->base.base.struct_size != sizeof(options->base.base) ||
+      options->shaping_context_utf8 == nullptr ||
+      !valid_shaping_context(options->shaping_context_utf8,
+                             options->shaping_context_utf8_length) ||
+      options->shaping_context_item_offset >
+          options->shaping_context_utf8_length ||
+      (options->base.base.utf8_length != 0 &&
+       options->base.base.utf8 == nullptr) ||
+      options->base.base.utf8_length >
+          options->shaping_context_utf8_length -
+              options->shaping_context_item_offset ||
+      (options->base.base.utf8_length != 0 &&
+       std::memcmp(options->shaping_context_utf8 +
+                       options->shaping_context_item_offset,
+                   options->base.base.utf8,
+                   options->base.base.utf8_length) != 0) ||
+      !std::isfinite(options->base.font_weight) ||
+      options->base.font_weight < 1.0F ||
+      options->base.font_weight > 1000.0F ||
+      !std::isfinite(options->base.letter_spacing) ||
+      std::abs(options->base.letter_spacing) > 4096.0F ||
+      !std::isfinite(options->base.line_height) ||
+      options->base.line_height < 0.0F ||
+      options->base.line_height > 16384.0F)
+    return nullptr;
+  try {
+    plainroot_render_text_context weighted;
+    weighted.fonts.reserve(context->fonts.size());
+    for (const auto &font : context->fonts)
+      weighted.fonts.push_back(
+          plainroot_render_text_font_with_weight(font,
+                                                 options->base.font_weight));
+    auto *layout = create_text_layout_with_context_v1(
+        &weighted, &options->base.base,
+        options->shaping_context_utf8,
+        options->shaping_context_utf8_length,
+        options->shaping_context_item_offset);
+    if (layout == nullptr) return nullptr;
+    if (!apply_text_layout_options_v2(layout, &options->base)) {
       plainroot_render_text_layout_destroy(layout);
       return nullptr;
     }
