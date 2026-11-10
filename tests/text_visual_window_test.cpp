@@ -7,6 +7,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -169,7 +170,7 @@ int main() {
                 PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_RESOURCE_LIMIT &&
             limited_metrics.source_bytes_scanned == 0 &&
             limited_metrics.paragraph_decode_ms == 0.0,
-        "rejects a scratch budget below mandatory arrays before scanning");
+        "rejects a budget smaller than the source before scanning");
 
   std::string oversized_paragraph(64 * 1024, 'a');
   options.paragraph.utf8 = oversized_paragraph.data();
@@ -187,10 +188,10 @@ int main() {
                 oversized_limited.get(), &oversized_metrics) != 0 &&
             oversized_metrics.status ==
                 PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_RESOURCE_LIMIT &&
-            oversized_metrics.source_bytes_scanned == 0 &&
+            oversized_metrics.source_bytes_scanned == oversized_paragraph.size() &&
             oversized_metrics.paragraph_scratch_bytes_estimate >
                 options.paragraph_scratch_budget_bytes,
-        "preflights mandatory paragraph arrays before scanning");
+        "preflights the counted paragraph and ICU workspace before decoding");
 
   std::string alternating_text;
   alternating_text.reserve(192 * 1024);
@@ -221,10 +222,10 @@ int main() {
         "shapes an alternating Latin and Hebrew paragraph within the budget");
   check(alternating_metrics_valid &&
             alternating_metrics.paragraph_scratch_bytes_estimate >
-                8 * 1024 * 1024 &&
+                6 * 1024 * 1024 &&
             alternating_metrics.paragraph_scratch_bytes_estimate <
-                24 * 1024 * 1024,
-        "reports retained arrays and the modeled FriBidi run-list peak");
+                12 * 1024 * 1024,
+        "accounts for retained arrays and pre-sized ICU bidi workspace");
   check(alternating_metrics_valid &&
             alternating_metrics.source_bytes_scanned == alternating_text.size(),
         "reports the full validated paragraph source span");
@@ -268,10 +269,62 @@ int main() {
         "resolves a long paragraph containing matched bidi brackets");
   check(bracketed_metrics_valid &&
             plain_comparison_metrics_valid &&
-            bracketed_metrics.paragraph_scratch_bytes_estimate >
-                plain_comparison_metrics.paragraph_scratch_bytes_estimate +
-                    300 * 1024,
-        "models the extra FriBidi run and bracket-pair allocations");
+            bracketed_metrics.paragraph_scratch_bytes_estimate ==
+                plain_comparison_metrics.paragraph_scratch_bytes_estimate,
+        "uses bounded ICU storage for matched brackets and plain text");
+
+  const std::vector<std::pair<std::string, std::uint32_t>> unicode_cases = {
+      {"A مَرْحَبَا 123 Z", PLAINROOT_RENDER_TEXT_LTR},
+      {"A שָׁלוֹם (2026) Z", PLAINROOT_RENDER_TEXT_LTR},
+      {"A 👩‍💻 العربية 42", PLAINROOT_RENDER_TEXT_RTL},
+      {"A \u2067עברית 123\u2069 Z", PLAINROOT_RENDER_TEXT_LTR},
+  };
+  for (const auto &[text, direction] : unicode_cases) {
+    options.paragraph.utf8 = text.data();
+    options.paragraph.utf8_length = static_cast<std::uint32_t>(text.size());
+    options.paragraph.direction = direction;
+    options.document_byte_base = 8192;
+    options.anchor_document_byte_offset = options.document_byte_base;
+    options.extent_before = 0.0F;
+    options.extent_after = 1000.0F;
+    options.paragraph_scratch_budget_bytes = 4 * 1024 * 1024;
+    options.shaping_work_budget_bytes = 4 * 1024 * 1024;
+    Window unicode_window(plainroot_render_text_visual_window_create_v1(
+        context.get(), &options));
+    plainroot_render_text_visual_window_metrics_v1 unicode_metrics{};
+    unicode_metrics.struct_size = sizeof(unicode_metrics);
+    const bool unicode_metrics_valid = unicode_window != nullptr &&
+        plainroot_render_text_visual_window_get_metrics_v1(
+            unicode_window.get(), &unicode_metrics) != 0;
+    check(unicode_metrics_valid &&
+              unicode_metrics.status ==
+                  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK &&
+              unicode_metrics.fragment_count > 0 &&
+              unicode_metrics.caret_count > 0,
+          "shapes marked, supplementary, and explicitly isolated Unicode");
+    bool carets_are_codepoint_boundaries = unicode_metrics_valid;
+    for (std::size_t index = 0;
+         unicode_metrics_valid && index < unicode_metrics.caret_count;
+         ++index) {
+      plainroot_render_text_visual_window_caret_v1 caret{};
+      caret.struct_size = sizeof(caret);
+      if (!plainroot_render_text_visual_window_get_caret_v1(
+              unicode_window.get(), index, &caret) ||
+          caret.document_byte_offset < options.document_byte_base ||
+          caret.document_byte_offset >
+              options.document_byte_base + text.size()) {
+        carets_are_codepoint_boundaries = false;
+        break;
+      }
+      const std::size_t local = static_cast<std::size_t>(
+          caret.document_byte_offset - options.document_byte_base);
+      if (local < text.size() &&
+          (static_cast<unsigned char>(text[local]) & 0xc0) == 0x80)
+        carets_are_codepoint_boundaries = false;
+    }
+    check(carets_are_codepoint_boundaries,
+          "maps ICU UTF-16 positions back to UTF-8 codepoint boundaries");
+  }
 
   return failures == 0 ? 0 : 1;
 }

@@ -33,7 +33,8 @@ bool decode_utf8(const char *text, std::size_t length,
                  std::vector<Codepoint> *codepoints,
                  std::vector<FriBidiChar> *logical);
 bool count_utf8_codepoints(const char *text, std::size_t length,
-                           std::size_t *codepoint_count);
+                           std::size_t *codepoint_count,
+                           std::size_t *utf16_unit_count = nullptr);
 bool append_script_runs(const std::vector<Codepoint> &codepoints,
                         const std::vector<FriBidiChar> &logical,
                         const std::vector<FriBidiStrIndex> &logical_to_visual,
