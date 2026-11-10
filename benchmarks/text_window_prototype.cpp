@@ -95,10 +95,10 @@ shape_logical_range(const plainroot_render_text_context *context,
     }
 
     std::vector<Run> runs;
-    std::size_t script_scratch_bytes = 0;
+    std::vector<std::uint32_t> script_scratch;
     if (!append_script_runs(codepoints, logical_to_visual, levels,
                             options->script_tag, &runs,
-                            &script_scratch_bytes)) {
+                            &script_scratch)) {
       result.status = Status::bidi_analysis_failed;
       return result;
     }
@@ -110,7 +110,8 @@ shape_logical_range(const plainroot_render_text_context *context,
         logical.capacity() * sizeof(FriBidiChar) +
         logical_to_visual.capacity() * sizeof(FriBidiStrIndex) +
         levels.capacity() * sizeof(FriBidiLevel) +
-        runs.capacity() * sizeof(Run) + script_scratch_bytes;
+        runs.capacity() * sizeof(Run) +
+        script_scratch.capacity() * sizeof(std::uint32_t);
     if (result.paragraph_scratch_bytes_estimate >
         paragraph_scratch_budget_bytes) {
       result.status = Status::resource_limit;
