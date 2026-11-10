@@ -296,21 +296,53 @@ bool verify_multi_font_fallback(const std::vector<char> &primary_font_bytes) {
   }
 
   constexpr std::uint64_t fallback_document_base = 16384;
-  const auto progressive = shape_progressive_visual_window(
-      context.get(), &options, fallback_document_base, fallback_document_base,
-      PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, 1024.0F, 1024.0F,
-      kOutputBudget, kParagraphScratchBudget, kProgressiveShapingWorkBudget);
-  if (progressive.window.status != Status::ok ||
-      !fallback_window_matches_full_layout(complete.get(), progressive,
-                                           fallback_document_base)) {
-    std::cerr
-        << "progressive multi-font window differs from full layout; status="
-        << static_cast<int>(progressive.window.status) << '\n';
-    return false;
-  }
-  std::cout << "fallback=multi-font status=ok full_layout_match=yes "
-               "font_ownership=verified partial_output=none\n";
-  return true;
+  const auto verify_window_case = [&](const char *name, const std::string &text,
+                                      std::uint32_t direction,
+                                      const char *language) {
+    options.utf8 = text.data();
+    options.utf8_length = static_cast<std::uint32_t>(text.size());
+    options.direction = direction;
+    options.language = language;
+    Layout reference(
+        plainroot_render_text_layout_create_v1(context.get(), &options));
+    if (!reference) {
+      std::cerr << name << " full layout failed\n";
+      return false;
+    }
+    const auto progressive = shape_progressive_visual_window(
+        context.get(), &options, fallback_document_base, fallback_document_base,
+        PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, 1024.0F, 1024.0F,
+        kOutputBudget, kParagraphScratchBudget, kProgressiveShapingWorkBudget);
+    if (progressive.window.status != Status::ok ||
+        !fallback_window_matches_full_layout(reference.get(), progressive,
+                                             fallback_document_base)) {
+      std::cerr << name
+                << " progressive window differs from full layout; status="
+                << static_cast<int>(progressive.window.status) << '\n';
+      return false;
+    }
+    std::cout << "fallback_case=" << name << " full_layout_match=yes\n";
+    return true;
+  };
+
+  return verify_window_case("latin-cjk", "A \xe6\xbc\xa2",
+                            PLAINROOT_RENDER_TEXT_LTR, "en") &&
+         verify_window_case("arabic",
+                            "\xd8\xa7\xd9\x84\xd8\xb9"
+                            "\xd8\xb1\xd8\xa8\xd9\x8a\xd8\xa9",
+                            PLAINROOT_RENDER_TEXT_RTL, "ar") &&
+         verify_window_case("mixed-rtl-ltr",
+                            "abc \xd8\xa7\xd9\x84\xd8\xb9\xd8\xb1"
+                            "\xd8\xa8\xd9\x8a\xd8\xa9 123",
+                            PLAINROOT_RENDER_TEXT_RTL, "ar") &&
+         verify_window_case("combining", "Cafe\xcc\x81",
+                            PLAINROOT_RENDER_TEXT_LTR, "en") &&
+         verify_window_case("emoji-variation",
+                            "A \xf0\x9f\x91\x8d\xef\xb8\x8f B",
+                            PLAINROOT_RENDER_TEXT_LTR, "en") &&
+         verify_window_case("repeated-cjk-fallback",
+                            "\xe6\xbc\xa2 A \xe6\xbc\xa2",
+                            PLAINROOT_RENDER_TEXT_LTR, "en");
 }
 
 } // namespace
