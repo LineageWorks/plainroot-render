@@ -145,6 +145,17 @@ text_visual_window_tests = executable(
 )
 test('render bounded bidi-aware visual windows', text_visual_window_tests)
 
+text_visual_window_long_paragraph_tests = executable(
+  'plainroot-render-text-visual-window-long-paragraph-tests',
+  'tests/text_visual_window_long_paragraph_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render bounded windows in long mixed-script paragraphs',
+     text_visual_window_long_paragraph_tests)
+
 if get_option('build_text_benchmark')
   executable(
     'plainroot-render-text-benchmark',
