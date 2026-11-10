@@ -153,6 +153,23 @@ typedef struct plainroot_render_text_layout_options_v4 {
   plainroot_render_text_uniform_paragraph_summary_v1 paragraph_summary;
 } plainroot_render_text_layout_options_v4;
 
+/* V5 additionally provides bounded UTF-8 context around the item in base.
+ * shaping_context_utf8 contains prefix + item + suffix, and
+ * shaping_context_item_offset points to the exact item bytes. HarfBuzz shapes
+ * only the item while using adjacent context for script shaping. The returned
+ * layout owns only base.base.base.utf8 and has clusters relative to that item.
+ * The context must be from the same paragraph revision and agree with its
+ * uniform summary. */
+typedef struct plainroot_render_text_layout_options_v5 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v4 base;
+  const char *shaping_context_utf8;
+  uint32_t shaping_context_utf8_length;
+  uint32_t shaping_context_item_offset;
+} plainroot_render_text_layout_options_v5;
+
+#define PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 (160u * 1024u)
+
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
@@ -318,6 +335,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_v4(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v4 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_v5(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v5 *options);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(

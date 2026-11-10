@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -171,11 +172,24 @@ extern "C" {
 
 static plainroot_render_text_layout* create_shaped_layout(
     const std::shared_ptr<const plainroot_render_text_font_data>& selected_font,
-    const plainroot_render_text_layout_options_v1* options) {
+    const plainroot_render_text_layout_options_v1* options,
+    const char *shaping_context_utf8 = nullptr,
+    uint32_t shaping_context_utf8_length = 0,
+    uint32_t shaping_context_item_offset = 0) {
   if (selected_font == nullptr || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
           static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+      shaping_context_utf8_length >
+          static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+      (shaping_context_utf8 == nullptr &&
+       (shaping_context_utf8_length != 0 || shaping_context_item_offset != 0)) ||
+      (shaping_context_utf8 != nullptr &&
+       (shaping_context_item_offset > shaping_context_utf8_length ||
+        options->utf8_length >
+            shaping_context_utf8_length - shaping_context_item_offset ||
+        std::memcmp(shaping_context_utf8 + shaping_context_item_offset,
+                    options->utf8, options->utf8_length) != 0)) ||
       !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
       options->font_size > 4096.0F ||
       (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
@@ -224,9 +238,20 @@ static plainroot_render_text_layout* create_shaped_layout(
                           -1));
     hb_buffer_set_cluster_level(buffer.get(),
                                 HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
-    hb_buffer_add_utf8(buffer.get(), layout->text.data(),
-                       static_cast<int>(layout->text.size()), 0,
-                       static_cast<int>(layout->text.size()));
+    const char *shape_text = shaping_context_utf8 != nullptr
+                                 ? shaping_context_utf8
+                                 : layout->text.data();
+    const uint32_t shape_text_length = shaping_context_utf8 != nullptr
+                                           ? shaping_context_utf8_length
+                                           : static_cast<uint32_t>(
+                                                 layout->text.size());
+    const uint32_t item_offset = shaping_context_utf8 != nullptr
+                                     ? shaping_context_item_offset
+                                     : 0;
+    hb_buffer_add_utf8(buffer.get(), shape_text,
+                       static_cast<int>(shape_text_length),
+                       static_cast<int>(item_offset),
+                       static_cast<int>(options->utf8_length));
     hb_buffer_guess_segment_properties(buffer.get());
     if (!hb_shape_full(font.get(), buffer.get(), nullptr, 0, nullptr) ||
         !hb_buffer_allocation_successful(buffer.get()))
@@ -254,10 +279,13 @@ static plainroot_render_text_layout* create_shaped_layout(
     double ink_bottom = 0.0;
     bool have_ink = false;
     for (unsigned i = 0; i < count; ++i) {
+      if (infos[i].cluster < item_offset ||
+          infos[i].cluster >= item_offset + options->utf8_length)
+        return nullptr;
       plainroot_render_text_glyph_v1 glyph{};
       glyph.struct_size = sizeof(glyph);
       glyph.glyph_id = infos[i].codepoint;
-      glyph.cluster = infos[i].cluster;
+      glyph.cluster = infos[i].cluster - item_offset;
       const double x = pen_x + positions[i].x_offset * scale;
       const double y = pen_y - positions[i].y_offset * scale;
       glyph.x = static_cast<float>(x);
@@ -528,29 +556,12 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v1(
   }
 }
 
-plainroot_render_text_layout* plainroot_render_text_layout_create_v2(
-    const plainroot_render_text_context* context,
-    const plainroot_render_text_layout_options_v2* options) {
-  if (context == nullptr || options == nullptr ||
-      options->struct_size != sizeof(*options) ||
-      options->base.struct_size != sizeof(options->base) ||
-      !std::isfinite(options->font_weight) || options->font_weight < 1.0F ||
-      options->font_weight > 1000.0F ||
-      !std::isfinite(options->letter_spacing) ||
-      std::abs(options->letter_spacing) > 4096.0F ||
-      !std::isfinite(options->line_height) || options->line_height < 0.0F ||
-      options->line_height > 16384.0F)
-    return nullptr;
+static bool apply_text_layout_options_v2(
+    plainroot_render_text_layout *layout,
+    const plainroot_render_text_layout_options_v2 *options) {
+  if (layout == nullptr || options == nullptr)
+    return false;
   try {
-    plainroot_render_text_context weighted;
-    weighted.fonts.reserve(context->fonts.size());
-    for (const auto& font : context->fonts)
-      weighted.fonts.push_back(
-          plainroot_render_text_font_with_weight(font, options->font_weight));
-    auto* layout = plainroot_render_text_layout_create_v1(&weighted,
-                                                           &options->base);
-    if (layout == nullptr) return nullptr;
-
     if (options->letter_spacing != 0.0F) {
       struct ClusterBounds {
         float left;
@@ -568,8 +579,7 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v2(
         const auto [found, inserted] =
             cluster_indices.try_emplace(glyph.cluster, clusters.size());
         if (inserted) {
-          clusters.push_back(
-              {glyph.x, glyph.x, glyph.cluster, glyph_index});
+          clusters.push_back({glyph.x, glyph.x, glyph.cluster, glyph_index});
         } else {
           auto& cluster = clusters[found->second];
           if (glyph.x < cluster.left) cluster.left = glyph.x;
@@ -612,6 +622,38 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v2(
       const float natural = layout->metrics.ascent + layout->metrics.descent;
       layout->metrics.line_gap = options->line_height > natural
           ? options->line_height - natural : layout->metrics.line_gap;
+    }
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+plainroot_render_text_layout* plainroot_render_text_layout_create_v2(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v2* options) {
+  if (context == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      !std::isfinite(options->font_weight) || options->font_weight < 1.0F ||
+      options->font_weight > 1000.0F ||
+      !std::isfinite(options->letter_spacing) ||
+      std::abs(options->letter_spacing) > 4096.0F ||
+      !std::isfinite(options->line_height) || options->line_height < 0.0F ||
+      options->line_height > 16384.0F)
+    return nullptr;
+  try {
+    plainroot_render_text_context weighted;
+    weighted.fonts.reserve(context->fonts.size());
+    for (const auto& font : context->fonts)
+      weighted.fonts.push_back(
+          plainroot_render_text_font_with_weight(font, options->font_weight));
+    auto* layout = plainroot_render_text_layout_create_v1(&weighted,
+                                                           &options->base);
+    if (layout == nullptr) return nullptr;
+    if (!apply_text_layout_options_v2(layout, options)) {
+      plainroot_render_text_layout_destroy(layout);
+      return nullptr;
     }
     return layout;
   } catch (...) {
@@ -701,3 +743,42 @@ const char* plainroot_render_text_layout_utf8(
 }
 
 }  // extern "C"
+
+plainroot_render_text_layout *
+plainroot_render_text_layout_create_shaped_context_internal(
+    const std::shared_ptr<const plainroot_render_text_font_data> &font,
+    const plainroot_render_text_layout_options_v2 *options,
+    const char *context_utf8, uint32_t context_utf8_length,
+    uint32_t item_offset) {
+  if (font == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      context_utf8 == nullptr || context_utf8_length == 0 ||
+      context_utf8_length > PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 ||
+      item_offset > context_utf8_length ||
+      options->base.utf8_length > context_utf8_length - item_offset ||
+      options->base.utf8_length == 0 ||
+      !std::isfinite(options->font_weight) || options->font_weight < 1.0F ||
+      options->font_weight > 1000.0F ||
+      !std::isfinite(options->letter_spacing) ||
+      std::abs(options->letter_spacing) > 4096.0F ||
+      !std::isfinite(options->line_height) || options->line_height < 0.0F ||
+      options->line_height > 16384.0F)
+    return nullptr;
+  try {
+    const auto weighted_font =
+        plainroot_render_text_font_with_weight(font, options->font_weight);
+    auto *layout = create_shaped_layout(
+        weighted_font, &options->base, context_utf8,
+        context_utf8_length, item_offset);
+    if (layout == nullptr)
+      return nullptr;
+    if (!apply_text_layout_options_v2(layout, options)) {
+      plainroot_render_text_layout_destroy(layout);
+      return nullptr;
+    }
+    return layout;
+  } catch (...) {
+    return nullptr;
+  }
+}

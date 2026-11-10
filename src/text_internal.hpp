@@ -37,6 +37,13 @@ plainroot_render_text_font_with_weight(
     const std::shared_ptr<const plainroot_render_text_font_data>& font,
     float weight);
 
+plainroot_render_text_layout *
+plainroot_render_text_layout_create_shaped_context_internal(
+    const std::shared_ptr<const plainroot_render_text_font_data> &font,
+    const plainroot_render_text_layout_options_v2 *options,
+    const char *context_utf8, uint32_t context_utf8_length,
+    uint32_t item_offset);
+
 struct plainroot_render_text_layout {
   mutable std::atomic<size_t> references{1};
   std::shared_ptr<const plainroot_render_text_font_data> font;

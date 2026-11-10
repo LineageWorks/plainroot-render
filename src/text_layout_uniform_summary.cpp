@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <unicode/uchar.h>
 
 namespace {
@@ -181,6 +182,83 @@ plainroot_render_text_layout *plainroot_render_text_layout_create_v4(
     layout_options.base.script_tag = options->paragraph_summary.script_tag;
     return plainroot_render_text_layout_create_v2(&single_font_context,
                                                   &layout_options);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+plainroot_render_text_layout *plainroot_render_text_layout_create_v5(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v5 *options) {
+  if (context == nullptr || context->fonts.empty() || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      options->base.base.struct_size != sizeof(options->base.base) ||
+      options->base.base.base.struct_size !=
+          sizeof(options->base.base.base) ||
+      !valid_summary(options->base.paragraph_summary) ||
+      options->base.base.base.direction !=
+          options->base.paragraph_summary.direction ||
+      (options->base.base.base.script_tag != 0 &&
+       options->base.base.base.script_tag !=
+           options->base.paragraph_summary.script_tag) ||
+      !slice_matches_summary(options->base.base,
+                             options->base.paragraph_summary) ||
+      options->shaping_context_utf8 == nullptr ||
+      options->shaping_context_utf8_length == 0 ||
+      options->shaping_context_utf8_length >
+          PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 ||
+      options->shaping_context_item_offset >
+          options->shaping_context_utf8_length ||
+      options->base.base.base.utf8_length >
+          options->shaping_context_utf8_length -
+              options->shaping_context_item_offset ||
+      options->shaping_context_item_offset >
+          options->base.paragraph_summary.source_slice_byte_offset ||
+      options->base.base.base.utf8_length >
+          options->base.paragraph_summary.paragraph_byte_length -
+              options->base.paragraph_summary.source_slice_byte_offset ||
+      options->shaping_context_utf8_length -
+              options->shaping_context_item_offset -
+              options->base.base.base.utf8_length >
+          options->base.paragraph_summary.paragraph_byte_length -
+              options->base.paragraph_summary.source_slice_byte_offset -
+              options->base.base.base.utf8_length ||
+      std::memcmp(options->shaping_context_utf8 +
+                      options->shaping_context_item_offset,
+                  options->base.base.base.utf8,
+                  options->base.base.base.utf8_length) != 0)
+    return nullptr;
+
+  auto context_summary = options->base.paragraph_summary;
+  context_summary.source_slice_byte_offset -=
+      options->shaping_context_item_offset;
+  auto context_options = options->base.base;
+  context_options.base.utf8 = options->shaping_context_utf8;
+  context_options.base.utf8_length = options->shaping_context_utf8_length;
+  if (!slice_matches_summary(context_options, context_summary))
+    return nullptr;
+
+  try {
+    std::size_t selected_font = context->fonts.size();
+    for (std::size_t index = 0; index < context->fonts.size(); ++index) {
+      if (plainroot::render::text_detail::font_covers_codepoints(
+              *context->fonts[index],
+              options->base.paragraph_summary.codepoints,
+              options->base.paragraph_summary.codepoint_count)) {
+        selected_font = index;
+        break;
+      }
+    }
+    if (selected_font == context->fonts.size())
+      return nullptr;
+    auto layout_options = options->base.base;
+    layout_options.base.direction = options->base.paragraph_summary.direction;
+    layout_options.base.script_tag = options->base.paragraph_summary.script_tag;
+    return plainroot_render_text_layout_create_shaped_context_internal(
+        context->fonts[selected_font], &layout_options,
+        options->shaping_context_utf8, options->shaping_context_utf8_length,
+        options->shaping_context_item_offset);
   } catch (...) {
     return nullptr;
   }
