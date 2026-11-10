@@ -34,6 +34,7 @@ ProgressiveWindowResult shape_progressive_run_window(
     std::uint64_t document_byte_base, std::size_t anchor_local,
     std::uint32_t anchor_affinity, float extent_before, float extent_after,
     const detail::Run &run, const std::vector<std::uint32_t> &graphemes,
+    bool graphemes_reach_run_start, bool graphemes_reach_run_end,
     std::size_t output_budget_bytes, std::size_t scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes,
     std::size_t persistent_output_bytes, std::size_t initial_work_bytes);

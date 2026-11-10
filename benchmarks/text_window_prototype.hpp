@@ -84,12 +84,15 @@ struct VisualWindowResult final {
 struct ProgressiveWindowResult final {
   VisualWindowResult window;
   std::size_t shaped_source_bytes = 0;
+  std::size_t source_bytes_scanned = 0;
   std::size_t expansion_iterations = 0;
   std::size_t visual_runs_shaped = 0;
+  double source_analysis_ms = 0.0;
   double progressive_shaping_ms = 0.0;
   double progressive_window_ms = 0.0;
   bool stabilized_before_full_run = false;
   bool shaped_full_run = false;
+  bool used_bounded_ascii_path = false;
 };
 
 /* Benchmark-only prototype: resolve the complete paragraph, then shape the
@@ -123,6 +126,18 @@ shape_visual_window(const plainroot_render_text_context *context,
  * direction/script runs, progressively shapes the anchor run, and walks
  * adjacent visual runs as needed to cover the requested extents. */
 ProgressiveWindowResult shape_progressive_visual_window(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v1 *options,
+    std::uint64_t document_byte_base, std::size_t anchor_byte_offset,
+    std::uint32_t anchor_affinity, float extent_before, float extent_after,
+    std::size_t output_budget_bytes, std::size_t paragraph_scratch_budget_bytes,
+    std::size_t shaping_work_budget_bytes);
+
+/* Benchmark-only bounded-analysis path for single-line printable ASCII text
+ * with LTR paragraph direction. It scans the source once, builds only a local
+ * byte/grapheme window around the anchor, and returns resource_limit when that
+ * bounded context cannot produce a stable viewport. */
+ProgressiveWindowResult shape_progressive_ascii_visual_window(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options,
     std::uint64_t document_byte_base, std::size_t anchor_byte_offset,

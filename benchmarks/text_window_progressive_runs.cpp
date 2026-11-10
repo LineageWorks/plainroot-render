@@ -197,9 +197,9 @@ ProgressiveWindowResult shape_progressive_visual_runs(
       continue;
     auto candidate = shape_progressive_run_window(
         context, options, document_byte_base, anchor_local, anchor_affinity,
-        extent_before, extent_after, run, graphemes, output_budget_bytes,
-        scratch_budget_bytes, shaping_work_budget_bytes, base_scratch_bytes, 0,
-        cumulative_work);
+        extent_before, extent_after, run, graphemes, true, true,
+        output_budget_bytes, scratch_budget_bytes, shaping_work_budget_bytes,
+        base_scratch_bytes, 0, cumulative_work);
     cumulative_work = candidate.shaped_source_bytes;
     accumulated_shaping_ms += candidate.progressive_shaping_ms;
     accumulated_iterations += candidate.expansion_iterations;
@@ -278,7 +278,7 @@ ProgressiveWindowResult shape_progressive_visual_runs(
       auto segment = shape_progressive_run_window(
           context, options, document_byte_base, edge_local, edge_affinity,
           leftward ? remaining : 0.0F, leftward ? 0.0F : remaining, next_run,
-          graphemes, output_budget_bytes, scratch_budget_bytes,
+          graphemes, true, true, output_budget_bytes, scratch_budget_bytes,
           shaping_work_budget_bytes, base_scratch_bytes, retained_output_bytes,
           cumulative_work);
       cumulative_work = segment.shaped_source_bytes;

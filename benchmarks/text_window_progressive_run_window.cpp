@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -19,6 +20,7 @@ ProgressiveWindowResult shape_progressive_run_window(
     std::uint64_t document_byte_base, std::size_t anchor_local,
     std::uint32_t anchor_affinity, float extent_before, float extent_after,
     const detail::Run &run, const std::vector<std::uint32_t> &graphemes,
+    bool graphemes_reach_run_start, bool graphemes_reach_run_end,
     std::size_t output_budget_bytes, std::size_t scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes, std::size_t base_scratch_bytes,
     std::size_t persistent_output_bytes, std::size_t initial_work_bytes) {
@@ -27,16 +29,31 @@ ProgressiveWindowResult shape_progressive_run_window(
   result.anchor_document_byte_offset = document_byte_base + anchor_local;
   result.anchor_affinity = anchor_affinity;
 
+  if (graphemes.size() < 2) {
+    result.status = Status::shaping_failed;
+    return progressive;
+  }
+
   const auto run_start =
-      std::lower_bound(graphemes.begin(), graphemes.end(), run.byte_start);
+      graphemes_reach_run_start
+          ? std::lower_bound(graphemes.begin(), graphemes.end(), run.byte_start)
+          : graphemes.begin();
   const auto run_end =
-      std::lower_bound(graphemes.begin(), graphemes.end(), run.byte_end);
+      graphemes_reach_run_end
+          ? std::lower_bound(graphemes.begin(), graphemes.end(), run.byte_end)
+          : std::prev(graphemes.end());
   const auto anchor =
       std::lower_bound(graphemes.begin(), graphemes.end(), anchor_local);
   if (run_start == graphemes.end() || run_end == graphemes.end() ||
-      anchor == graphemes.end() || *run_start != run.byte_start ||
-      *run_end != run.byte_end || *anchor != anchor_local ||
+      anchor == graphemes.end() ||
+      (graphemes_reach_run_start && *run_start != run.byte_start) ||
+      (graphemes_reach_run_end && *run_end != run.byte_end) ||
       anchor_local < run.byte_start || anchor_local > run.byte_end) {
+    result.status = Status::shaping_failed;
+    return progressive;
+  }
+  if (*run_start < run.byte_start || *run_end > run.byte_end ||
+      *anchor != anchor_local) {
     result.status = Status::shaping_failed;
     return progressive;
   }

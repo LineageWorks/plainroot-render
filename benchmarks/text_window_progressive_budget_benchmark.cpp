@@ -91,7 +91,8 @@ struct GlyphRecord final {
 
 bool fallback_window_matches_full_layout(
     const plainroot_render_text_layout *full,
-    const ProgressiveWindowResult &window, std::uint64_t document_byte_base) {
+    const ProgressiveWindowResult &window, std::uint64_t document_byte_base,
+    std::size_t anchor_local) {
   if (full == nullptr || window.window.status != Status::ok ||
       window.window.fragments.empty())
     return false;
@@ -105,7 +106,7 @@ bool fallback_window_matches_full_layout(
     caret.struct_size = sizeof(caret);
     if (!plainroot_render_text_layout_caret_stop_v1(full, index, &caret))
       return false;
-    if (caret.utf8_offset == 0 &&
+    if (caret.utf8_offset == anchor_local &&
         caret.affinity == PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING) {
       anchor_x = caret.x;
       found_anchor = true;
@@ -315,7 +316,7 @@ bool verify_multi_font_fallback(const std::vector<char> &primary_font_bytes) {
         kOutputBudget, kParagraphScratchBudget, kProgressiveShapingWorkBudget);
     if (progressive.window.status != Status::ok ||
         !fallback_window_matches_full_layout(reference.get(), progressive,
-                                             fallback_document_base)) {
+                                             fallback_document_base, 0)) {
       std::cerr << name
                 << " progressive window differs from full layout; status="
                 << static_cast<int>(progressive.window.status) << '\n';
