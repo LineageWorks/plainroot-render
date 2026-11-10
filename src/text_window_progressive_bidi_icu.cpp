@@ -150,9 +150,12 @@ IcuBidiStatus build_progressive_runs_icu(
     }
 
     UErrorCode status = U_ZERO_ERROR;
+    // The run count is text-dependent and usually much smaller than the
+    // paragraph length. Let ICU grow run storage to avoid reserving one slot
+    // per UTF-16 code unit for large paragraphs.
     UBiDiPtr paragraph(
         ubidi_openSized(static_cast<int32_t>(utf16_length),
-                        static_cast<int32_t>(utf16_length), &status),
+                        0, &status),
         &ubidi_close);
     if (U_FAILURE(status) || paragraph == nullptr)
       return status_from_icu(status);
