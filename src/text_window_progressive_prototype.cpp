@@ -98,9 +98,11 @@ bool reserve_analysis_storage(
 bool classify_bidi(const std::vector<FriBidiChar> &logical,
                    std::vector<FriBidiCharType> *bidi_types,
                    std::vector<FriBidiBracketType> *bracket_types,
-                   std::size_t *run_count) {
+                   std::size_t *run_count,
+                   std::size_t *bracket_count) {
   if (logical.empty() || logical.size() > static_cast<std::size_t>(INT_MAX) ||
-      bidi_types == nullptr || bracket_types == nullptr || run_count == nullptr)
+      bidi_types == nullptr || bracket_types == nullptr || run_count == nullptr ||
+      bracket_count == nullptr)
     return false;
 
   const auto length = static_cast<FriBidiStrIndex>(logical.size());
@@ -110,9 +112,38 @@ bool classify_bidi(const std::vector<FriBidiChar> &logical,
   fribidi_get_bracket_types(logical.data(), length, bidi_types->data(),
                             bracket_types->data());
   *run_count = 1;
-  for (std::size_t index = 1; index < bidi_types->size(); ++index)
-    if ((*bidi_types)[index] != (*bidi_types)[index - 1]) ++*run_count;
+  *bracket_count = 0;
+  for (std::size_t index = 0; index < bidi_types->size(); ++index) {
+    const auto bracket_type = (*bracket_types)[index];
+    if (bracket_type != FRIBIDI_NO_BRACKET) ++*bracket_count;
+    if (index == 0) continue;
+    if ((*bidi_types)[index] != (*bidi_types)[index - 1] ||
+        bracket_type != FRIBIDI_NO_BRACKET ||
+        (*bracket_types)[index - 1] != FRIBIDI_NO_BRACKET ||
+        FRIBIDI_IS_ISOLATE((*bidi_types)[index]))
+      ++*run_count;
+  }
   return true;
+}
+
+std::size_t count_l1_reset_runs(
+    const std::vector<FriBidiCharType> &bidi_types) {
+  bool reset = true;
+  std::size_t run_count = 0;
+  for (std::size_t cursor = bidi_types.size();; --cursor) {
+    const FriBidiCharType type =
+        cursor == 0 ? FRIBIDI_TYPE_ON : bidi_types[cursor - 1];
+    if (!reset && FRIBIDI_IS_SEPARATOR(type)) {
+      reset = true;
+    } else if (reset &&
+               !(FRIBIDI_IS_EXPLICIT_OR_SEPARATOR_OR_BN_OR_WS(type) ||
+                 FRIBIDI_IS_ISOLATE(type))) {
+      reset = false;
+      ++run_count;
+    }
+    if (cursor == 0) break;
+  }
+  return run_count;
 }
 
 bool resolve_bidi(const std::vector<FriBidiChar> &logical,
@@ -276,21 +307,49 @@ ProgressiveWindowResult shape_progressive_visual_window(
         options->direction == PLAINROOT_RENDER_TEXT_RTL ? FRIBIDI_PAR_RTL
                                                         : FRIBIDI_PAR_LTR;
     std::size_t bidi_run_count = 0;
+    std::size_t bidi_bracket_count = 0;
     if (!classify_bidi(logical, &bidi_types, &bracket_types,
-                       &bidi_run_count)) {
+                       &bidi_run_count, &bidi_bracket_count)) {
       result.status = Status::bidi_analysis_failed;
       return progressive;
     }
-    constexpr std::size_t kFriBidiRunMemoryEstimate = 64;
+    // FriBidi 1.0.x allocates one main node per classified run, moves
+    // explicit-code nodes between lists, and creates L1 reset nodes based on
+    // separators and trailing formatting characters. Count those reset nodes
+    // directly. The main, explicit-code, and L1 lists each have a sentinel.
+    // N0 bracket resolution allocates one pairing node per matched pair.
+    // Estimates include allocator overhead but not every private allocation.
+    constexpr std::size_t kFriBidiRunAllocationEstimate = 64;
+    constexpr std::size_t kFriBidiPairAllocationEstimate = 48;
+    std::size_t fribidi_run_allocations = 0;
     std::size_t fribidi_run_bytes = 0;
-    if (!add_array_bytes(bidi_run_count, kFriBidiRunMemoryEstimate,
+    std::size_t fribidi_pair_bytes = 0;
+    std::size_t fribidi_temporary_bytes = 0;
+    std::size_t bidi_peak_scratch_bytes = base_scratch;
+    const std::size_t bidi_l1_run_count = count_l1_reset_runs(bidi_types);
+    const bool fri_run_count_valid =
+        add_bytes(bidi_run_count, &fribidi_run_allocations) &&
+        add_bytes(bidi_l1_run_count, &fribidi_run_allocations) &&
+        add_bytes(3, &fribidi_run_allocations);
+    if (!fri_run_count_valid ||
+        !add_array_bytes(fribidi_run_allocations,
+                         kFriBidiRunAllocationEstimate,
                          &fribidi_run_bytes) ||
-        fribidi_run_bytes >
-            paragraph_scratch_budget_bytes -
-                std::min(base_scratch, paragraph_scratch_budget_bytes)) {
+        !add_array_bytes(bidi_bracket_count / 2,
+                         kFriBidiPairAllocationEstimate,
+                         &fribidi_pair_bytes) ||
+        !add_bytes(fribidi_pair_bytes, &fribidi_run_bytes) ||
+        !add_bytes(fribidi_run_bytes, &fribidi_temporary_bytes) ||
+        !add_bytes(base_scratch, &fribidi_temporary_bytes)) {
       result.status = Status::resource_limit;
       result.paragraph_scratch_bytes_estimate =
-          base_scratch + fribidi_run_bytes;
+          std::numeric_limits<std::size_t>::max();
+      return progressive;
+    }
+    bidi_peak_scratch_bytes = fribidi_temporary_bytes;
+    result.paragraph_scratch_bytes_estimate = bidi_peak_scratch_bytes;
+    if (bidi_peak_scratch_bytes > paragraph_scratch_budget_bytes) {
+      result.status = Status::resource_limit;
       return progressive;
     }
     if (!resolve_bidi(logical, &base_direction, &bidi_types, &bracket_types,
@@ -309,8 +368,11 @@ ProgressiveWindowResult shape_progressive_visual_window(
       result.status = required_run_bytes > remaining_run_bytes
                           ? Status::resource_limit
                           : Status::bidi_analysis_failed;
-      result.paragraph_scratch_bytes_estimate = base_scratch +
-          vector_capacity_bytes(runs);
+      std::size_t retained_scratch_bytes = base_scratch;
+      if (!add_bytes(vector_capacity_bytes(runs), &retained_scratch_bytes))
+        retained_scratch_bytes = std::numeric_limits<std::size_t>::max();
+      result.paragraph_scratch_bytes_estimate =
+          std::max(bidi_peak_scratch_bytes, retained_scratch_bytes);
       return progressive;
     }
     if (!detail::assign_fallback_fonts(context, logical, &runs)) {
@@ -335,6 +397,8 @@ ProgressiveWindowResult shape_progressive_visual_window(
     bool capacity_overflow = false;
     for (const auto capacity : capacities)
       capacity_overflow |= !add_bytes(capacity, &base_scratch);
+    result.paragraph_scratch_bytes_estimate =
+        std::max(bidi_peak_scratch_bytes, base_scratch);
     if (capacity_overflow || base_scratch > paragraph_scratch_budget_bytes) {
       result.status = Status::resource_limit;
       return progressive;
@@ -345,6 +409,9 @@ ProgressiveWindowResult shape_progressive_visual_window(
         extent_before, extent_after, runs, graphemes, output_budget_bytes,
         paragraph_scratch_budget_bytes, shaping_work_budget_bytes,
         base_scratch);
+    shaped.window.paragraph_scratch_bytes_estimate = std::max(
+        shaped.window.paragraph_scratch_bytes_estimate,
+        bidi_peak_scratch_bytes);
     shaped.source_bytes_scanned = progressive.source_bytes_scanned;
     shaped.window.paragraph_decode_ms = result.paragraph_decode_ms;
     shaped.window.bidi_itemization_ms = result.bidi_itemization_ms;

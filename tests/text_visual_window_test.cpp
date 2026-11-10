@@ -220,12 +220,58 @@ int main() {
                 PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK,
         "shapes an alternating Latin and Hebrew paragraph within the budget");
   check(alternating_metrics_valid &&
+            alternating_metrics.paragraph_scratch_bytes_estimate >
+                8 * 1024 * 1024 &&
             alternating_metrics.paragraph_scratch_bytes_estimate <
-                16 * 1024 * 1024,
-        "sizes project run storage to actual runs instead of source bytes");
+                24 * 1024 * 1024,
+        "reports retained arrays and the modeled FriBidi run-list peak");
   check(alternating_metrics_valid &&
             alternating_metrics.source_bytes_scanned == alternating_text.size(),
         "reports the full validated paragraph source span");
+
+  std::string bracketed_text;
+  for (std::size_t index = 0; index < 2048; ++index)
+    bracketed_text.append("()");
+  const std::string plain_comparison_text(bracketed_text.size(), 'a');
+  options.paragraph.utf8 = plain_comparison_text.data();
+  options.paragraph.utf8_length =
+      static_cast<std::uint32_t>(plain_comparison_text.size());
+  options.anchor_document_byte_offset = plain_comparison_text.size() / 2;
+  options.paragraph_scratch_budget_bytes = 4 * 1024 * 1024;
+  Window plain_comparison_window(plainroot_render_text_visual_window_create_v1(
+      context.get(), &options));
+  plainroot_render_text_visual_window_metrics_v1 plain_comparison_metrics{};
+  plain_comparison_metrics.struct_size = sizeof(plain_comparison_metrics);
+  const bool plain_comparison_metrics_valid =
+      plain_comparison_window != nullptr &&
+      plainroot_render_text_visual_window_get_metrics_v1(
+          plain_comparison_window.get(), &plain_comparison_metrics) != 0;
+
+  options.paragraph.utf8 = bracketed_text.data();
+  options.paragraph.utf8_length =
+      static_cast<std::uint32_t>(bracketed_text.size());
+  options.anchor_document_byte_offset = bracketed_text.size() / 2;
+  options.paragraph_scratch_budget_bytes = 4 * 1024 * 1024;
+  Window bracketed_window(plainroot_render_text_visual_window_create_v1(
+      context.get(), &options));
+  plainroot_render_text_visual_window_metrics_v1 bracketed_metrics{};
+  bracketed_metrics.struct_size = sizeof(bracketed_metrics);
+  const bool bracketed_metrics_valid = bracketed_window != nullptr &&
+      plainroot_render_text_visual_window_get_metrics_v1(
+          bracketed_window.get(), &bracketed_metrics) != 0;
+  check(bracketed_metrics_valid &&
+            bracketed_metrics.status ==
+                PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK &&
+            plain_comparison_metrics_valid &&
+            plain_comparison_metrics.status ==
+                PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK,
+        "resolves a long paragraph containing matched bidi brackets");
+  check(bracketed_metrics_valid &&
+            plain_comparison_metrics_valid &&
+            bracketed_metrics.paragraph_scratch_bytes_estimate >
+                plain_comparison_metrics.paragraph_scratch_bytes_estimate +
+                    300 * 1024,
+        "models the extra FriBidi run and bracket-pair allocations");
 
   return failures == 0 ? 0 : 1;
 }

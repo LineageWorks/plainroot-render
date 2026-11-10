@@ -239,10 +239,11 @@ typedef enum plainroot_render_text_visual_window_status_v1 {
  * zero. A conservative fixed-array budget check runs before input scanning.
  * After UTF-8 validation, fixed capacities are sized by decoded code points;
  * FriBidi's bidi-type run count is checked before paragraph resolution, and
- * script-run storage is sized from the resulting runs. Tracked capacities are
- * checked through shaping and output. ICU, FriBidi, HarfBuzz, allocator, and
- * implementation overhead may add to these estimates; the budget is not a
- * strict process-memory cap. */
+ * script-run storage is sized from the resulting runs. The scratch estimate
+ * includes tracked renderer capacities and a conservative model of FriBidi
+ * run-list and bracket-pair allocations. ICU, other FriBidi paths, HarfBuzz,
+ * allocator, and implementation overhead may add to these estimates; the
+ * budget is not a strict process-memory cap. */
 typedef struct plainroot_render_text_visual_window_options_v1 {
   uint32_t struct_size;
   plainroot_render_text_layout_options_v1 paragraph;
@@ -269,6 +270,7 @@ typedef struct plainroot_render_text_visual_window_metrics_v1 {
   /* Sum of unique source spans analyzed; repeated internal passes are not
    * counted again. */
   uint64_t source_bytes_scanned;
+  /* Peak paragraph scratch estimate across the bidi and shaping phases. */
   uint64_t paragraph_scratch_bytes_estimate;
   uint64_t output_bytes_estimate;
   uint64_t expansion_iterations;
