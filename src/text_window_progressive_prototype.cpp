@@ -20,6 +20,24 @@ using detail::grapheme_boundaries;
 using detail::Run;
 using detail::vector_capacity_bytes;
 
+namespace {
+
+bool minimum_decode_scratch_bytes(std::size_t source_bytes,
+                                  std::size_t *minimum_bytes) {
+  if (minimum_bytes == nullptr) return false;
+  constexpr std::size_t bytes_per_source_byte =
+      sizeof(Codepoint) + sizeof(FriBidiChar);
+  if (source_bytes > std::numeric_limits<std::size_t>::max() /
+                         bytes_per_source_byte) {
+    *minimum_bytes = std::numeric_limits<std::size_t>::max();
+    return false;
+  }
+  *minimum_bytes = source_bytes * bytes_per_source_byte;
+  return true;
+}
+
+}  // namespace
+
 ProgressiveWindowResult shape_progressive_visual_window(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options,
@@ -50,6 +68,16 @@ ProgressiveWindowResult shape_progressive_visual_window(
         anchor_byte_offset < document_byte_base ||
         anchor_byte_offset > document_byte_base + options->utf8_length)
       return progressive;
+
+    std::size_t minimum_scratch_bytes = 0;
+    if (!minimum_decode_scratch_bytes(options->utf8_length,
+                                      &minimum_scratch_bytes) ||
+        minimum_scratch_bytes > paragraph_scratch_budget_bytes) {
+      result.status = Status::resource_limit;
+      result.paragraph_scratch_bytes_estimate = minimum_scratch_bytes;
+      return progressive;
+    }
+
     const auto decode_started = Clock::now();
     std::vector<Codepoint> codepoints;
     std::vector<FriBidiChar> logical;
@@ -58,6 +86,7 @@ ProgressiveWindowResult shape_progressive_visual_window(
       result.status = Status::bidi_analysis_failed;
       return progressive;
     }
+    progressive.source_bytes_scanned = options->utf8_length;
     std::vector<std::uint32_t> graphemes;
     if (!grapheme_boundaries(
             std::string_view(options->utf8, options->utf8_length),
@@ -118,6 +147,7 @@ ProgressiveWindowResult shape_progressive_visual_window(
         extent_before, extent_after, runs, graphemes, output_budget_bytes,
         paragraph_scratch_budget_bytes, shaping_work_budget_bytes,
         base_scratch);
+    shaped.source_bytes_scanned = progressive.source_bytes_scanned;
     shaped.window.paragraph_decode_ms = result.paragraph_decode_ms;
     shaped.window.bidi_itemization_ms = result.bidi_itemization_ms;
     shaped.progressive_window_ms = std::chrono::duration<double, std::milli>(
