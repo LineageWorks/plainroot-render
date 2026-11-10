@@ -177,7 +177,7 @@ int main() {
       static_cast<std::uint32_t>(oversized_paragraph.size());
   options.document_byte_base = 0;
   options.anchor_document_byte_offset = oversized_paragraph.size() / 2;
-  options.paragraph_scratch_budget_bytes = 1024 * 1024;
+  options.paragraph_scratch_budget_bytes = 3 * 1024 * 1024;
   Window oversized_limited(plainroot_render_text_visual_window_create_v1(
       context.get(), &options));
   plainroot_render_text_visual_window_metrics_v1 oversized_metrics{};
@@ -190,7 +190,7 @@ int main() {
             oversized_metrics.source_bytes_scanned == 0 &&
             oversized_metrics.paragraph_scratch_bytes_estimate >
                 options.paragraph_scratch_budget_bytes,
-        "preflights a long paragraph before allocating decode arrays");
+        "preflights worst-case paragraph analysis arrays before scanning");
 
   return failures == 0 ? 0 : 1;
 }

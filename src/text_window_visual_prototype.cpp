@@ -94,10 +94,10 @@ shape_visual_window(const plainroot_render_text_context *context,
       return result;
     }
     std::vector<Run> runs;
-    std::size_t script_scratch_bytes = 0;
+    std::vector<std::uint32_t> script_scratch;
     if (!detail::append_script_runs(codepoints, logical_to_visual, levels,
                                     options->script_tag, &runs,
-                                    &script_scratch_bytes)) {
+                                    &script_scratch)) {
       result.status = Status::bidi_analysis_failed;
       return result;
     }
@@ -114,7 +114,7 @@ shape_visual_window(const plainroot_render_text_context *context,
         vector_capacity_bytes(logical_to_visual) +
         vector_capacity_bytes(levels) + vector_capacity_bytes(runs) +
         vector_capacity_bytes(graphemes);
-    if (!add_bytes(script_scratch_bytes, &base_scratch)) {
+    if (!add_bytes(vector_capacity_bytes(script_scratch), &base_scratch)) {
       result.status = Status::resource_limit;
       return result;
     }

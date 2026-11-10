@@ -61,6 +61,7 @@ bool grapheme_boundaries(std::string_view utf8,
 
   boundaries->clear();
   try {
+    boundaries->reserve(utf8.size() + 1);
     for (std::int32_t offset = ubrk_first(iterator.get()); offset != UBRK_DONE;
          offset = ubrk_next(iterator.get())) {
       if (offset < 0 || static_cast<std::size_t>(offset) > utf8.size())

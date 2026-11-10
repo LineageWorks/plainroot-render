@@ -35,7 +35,7 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
                         const std::vector<FriBidiStrIndex> &logical_to_visual,
                         const std::vector<FriBidiLevel> &levels,
                         std::uint32_t fallback_script, std::vector<Run> *runs,
-                        std::size_t *script_scratch_bytes);
+                        std::vector<std::uint32_t> *script_scratch);
 bool assign_fallback_fonts(const plainroot_render_text_context *context,
                            const std::vector<FriBidiChar> &logical,
                            std::vector<Run> *runs);

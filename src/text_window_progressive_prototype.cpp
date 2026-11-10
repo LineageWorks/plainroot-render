@@ -22,17 +22,68 @@ using detail::vector_capacity_bytes;
 
 namespace {
 
-bool minimum_decode_scratch_bytes(std::size_t source_bytes,
-                                  std::size_t *minimum_bytes) {
-  if (minimum_bytes == nullptr) return false;
-  constexpr std::size_t bytes_per_source_byte =
-      sizeof(Codepoint) + sizeof(FriBidiChar);
-  if (source_bytes > std::numeric_limits<std::size_t>::max() /
-                         bytes_per_source_byte) {
-    *minimum_bytes = std::numeric_limits<std::size_t>::max();
+bool add_array_bytes(std::size_t count, std::size_t element_size,
+                     std::size_t *total) {
+  return total != nullptr &&
+         (element_size == 0 ||
+          count <= std::numeric_limits<std::size_t>::max() / element_size) &&
+         add_bytes(count * element_size, total);
+}
+
+bool paragraph_analysis_scratch_upper_bound(std::size_t source_bytes,
+                                            std::size_t *bytes) {
+  if (bytes == nullptr ||
+      source_bytes == std::numeric_limits<std::size_t>::max())
+    return false;
+  *bytes = 0;
+  const std::size_t count = source_bytes;
+  const std::size_t arrays[] = {
+      sizeof(Codepoint),       sizeof(FriBidiChar),  sizeof(std::uint32_t),
+      sizeof(FriBidiStrIndex), sizeof(FriBidiLevel), sizeof(Run),
+      sizeof(std::uint32_t),
+  };
+  for (const auto element_size : arrays)
+    if (!add_array_bytes(count, element_size, bytes))
+      return false;
+  return add_array_bytes(count + 1, sizeof(std::uint32_t), bytes);
+}
+
+bool reserve_analysis_storage(
+    std::size_t source_bytes, std::vector<Codepoint> *codepoints,
+    std::vector<FriBidiChar> *logical, std::vector<std::uint32_t> *graphemes,
+    std::vector<FriBidiStrIndex> *logical_to_visual,
+    std::vector<FriBidiLevel> *levels, std::vector<Run> *runs,
+    std::vector<std::uint32_t> *script_scratch, std::size_t *capacity_bytes) {
+  if (source_bytes == std::numeric_limits<std::size_t>::max() ||
+      codepoints == nullptr || logical == nullptr || graphemes == nullptr ||
+      logical_to_visual == nullptr || levels == nullptr || runs == nullptr ||
+      script_scratch == nullptr || capacity_bytes == nullptr)
+    return false;
+  try {
+    codepoints->reserve(source_bytes);
+    logical->reserve(source_bytes);
+    graphemes->reserve(source_bytes + 1);
+    logical_to_visual->reserve(source_bytes);
+    levels->reserve(source_bytes);
+    runs->reserve(source_bytes);
+    script_scratch->reserve(source_bytes);
+  } catch (...) {
     return false;
   }
-  *minimum_bytes = source_bytes * bytes_per_source_byte;
+
+  *capacity_bytes = 0;
+  const std::size_t capacities[] = {
+      vector_capacity_bytes(*codepoints),
+      vector_capacity_bytes(*logical),
+      vector_capacity_bytes(*graphemes),
+      vector_capacity_bytes(*logical_to_visual),
+      vector_capacity_bytes(*levels),
+      vector_capacity_bytes(*runs),
+      vector_capacity_bytes(*script_scratch),
+  };
+  for (const auto capacity : capacities)
+    if (!add_bytes(capacity, capacity_bytes))
+      return false;
   return true;
 }
 
@@ -69,25 +120,39 @@ ProgressiveWindowResult shape_progressive_visual_window(
         anchor_byte_offset > document_byte_base + options->utf8_length)
       return progressive;
 
-    std::size_t minimum_scratch_bytes = 0;
-    if (!minimum_decode_scratch_bytes(options->utf8_length,
-                                      &minimum_scratch_bytes) ||
-        minimum_scratch_bytes > paragraph_scratch_budget_bytes) {
+    std::size_t scratch_upper_bound = 0;
+    if (!paragraph_analysis_scratch_upper_bound(options->utf8_length,
+                                                &scratch_upper_bound) ||
+        scratch_upper_bound > paragraph_scratch_budget_bytes) {
       result.status = Status::resource_limit;
-      result.paragraph_scratch_bytes_estimate = minimum_scratch_bytes;
+      result.paragraph_scratch_bytes_estimate = scratch_upper_bound;
+      return progressive;
+    }
+
+    std::vector<Codepoint> codepoints;
+    std::vector<FriBidiChar> logical;
+    std::vector<std::uint32_t> graphemes;
+    std::vector<FriBidiStrIndex> logical_to_visual;
+    std::vector<FriBidiLevel> levels;
+    std::vector<Run> runs;
+    std::vector<std::uint32_t> script_scratch;
+    std::size_t base_scratch = 0;
+    if (!reserve_analysis_storage(options->utf8_length, &codepoints, &logical,
+                                  &graphemes, &logical_to_visual, &levels,
+                                  &runs, &script_scratch, &base_scratch) ||
+        base_scratch > paragraph_scratch_budget_bytes) {
+      result.status = Status::resource_limit;
+      result.paragraph_scratch_bytes_estimate = base_scratch;
       return progressive;
     }
 
     const auto decode_started = Clock::now();
-    std::vector<Codepoint> codepoints;
-    std::vector<FriBidiChar> logical;
     if (!detail::decode_utf8(options->utf8, options->utf8_length, &codepoints,
                              &logical)) {
       result.status = Status::bidi_analysis_failed;
       return progressive;
     }
     progressive.source_bytes_scanned = options->utf8_length;
-    std::vector<std::uint32_t> graphemes;
     if (!grapheme_boundaries(
             std::string_view(options->utf8, options->utf8_length),
             &graphemes)) {
@@ -105,8 +170,8 @@ ProgressiveWindowResult shape_progressive_visual_window(
     if (anchor_boundary == graphemes.end() || *anchor_boundary != anchor_local)
       return progressive;
     const auto bidi_started = Clock::now();
-    std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
-    std::vector<FriBidiLevel> levels(logical.size());
+    logical_to_visual.resize(logical.size());
+    levels.resize(logical.size());
     FriBidiParType base_direction =
         options->direction == PLAINROOT_RENDER_TEXT_RTL ? FRIBIDI_PAR_RTL
                                                         : FRIBIDI_PAR_LTR;
@@ -117,11 +182,9 @@ ProgressiveWindowResult shape_progressive_visual_window(
       result.status = Status::bidi_analysis_failed;
       return progressive;
     }
-    std::vector<Run> runs;
-    std::size_t script_scratch_bytes = 0;
     if (!detail::append_script_runs(codepoints, logical_to_visual, levels,
                                     options->script_tag, &runs,
-                                    &script_scratch_bytes)) {
+                                    &script_scratch)) {
       result.status = Status::bidi_analysis_failed;
       return progressive;
     }
@@ -132,12 +195,20 @@ ProgressiveWindowResult shape_progressive_visual_window(
     result.bidi_itemization_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - bidi_started)
             .count();
-    std::size_t base_scratch =
-        vector_capacity_bytes(codepoints) + vector_capacity_bytes(logical) +
-        vector_capacity_bytes(logical_to_visual) +
-        vector_capacity_bytes(levels) + vector_capacity_bytes(runs);
-    if (!add_bytes(script_scratch_bytes, &base_scratch) ||
-        base_scratch > paragraph_scratch_budget_bytes) {
+    base_scratch = 0;
+    const std::size_t capacities[] = {
+        vector_capacity_bytes(codepoints),
+        vector_capacity_bytes(logical),
+        vector_capacity_bytes(graphemes),
+        vector_capacity_bytes(logical_to_visual),
+        vector_capacity_bytes(levels),
+        vector_capacity_bytes(runs),
+        vector_capacity_bytes(script_scratch),
+    };
+    bool capacity_overflow = false;
+    for (const auto capacity : capacities)
+      capacity_overflow |= !add_bytes(capacity, &base_scratch);
+    if (capacity_overflow || base_scratch > paragraph_scratch_budget_bytes) {
       result.status = Status::resource_limit;
       return progressive;
     }

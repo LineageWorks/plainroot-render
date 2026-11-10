@@ -85,12 +85,14 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
                         const std::vector<FriBidiStrIndex> &logical_to_visual,
                         const std::vector<FriBidiLevel> &levels,
                         std::uint32_t fallback_script, std::vector<Run> *runs,
-                        std::size_t *script_scratch_bytes) {
+                        std::vector<std::uint32_t> *script_scratch) {
   if (runs == nullptr || codepoints.size() != logical_to_visual.size() ||
-      codepoints.size() != levels.size())
+      codepoints.size() != levels.size() || script_scratch == nullptr)
     return false;
 
   try {
+    runs->reserve(codepoints.size());
+    script_scratch->reserve(codepoints.size());
     for (std::size_t first = 0; first < codepoints.size();) {
       const bool rtl = FRIBIDI_LEVEL_IS_RTL(levels[first]);
       std::size_t end = first + 1;
@@ -98,10 +100,8 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
              FRIBIDI_LEVEL_IS_RTL(levels[end]) == rtl)
         ++end;
 
-      std::vector<std::uint32_t> scripts(end - first, 0);
-      if (script_scratch_bytes != nullptr)
-        *script_scratch_bytes = std::max(
-            *script_scratch_bytes, scripts.capacity() * sizeof(scripts[0]));
+      script_scratch->resize(end - first);
+      std::fill(script_scratch->begin(), script_scratch->end(), 0);
       std::uint32_t last_strong = 0;
       for (std::size_t index = first; index < end; ++index) {
         const auto script = hb_unicode_script(hb_unicode_funcs_get_default(),
@@ -109,28 +109,29 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
         const auto tag = script_tag_for(script);
         if (tag == 0)
           continue;
-        scripts[index - first] = tag;
+        (*script_scratch)[index - first] = tag;
         last_strong = tag;
       }
       for (std::size_t index = first; index < end; ++index) {
-        if (scripts[index - first] != 0)
+        if ((*script_scratch)[index - first] != 0)
           continue;
         std::uint32_t inherited = last_strong;
         for (std::size_t previous = index; previous > first; --previous) {
-          if (scripts[previous - first - 1] != 0) {
-            inherited = scripts[previous - first - 1];
+          if ((*script_scratch)[previous - first - 1] != 0) {
+            inherited = (*script_scratch)[previous - first - 1];
             break;
           }
         }
         if (inherited == 0)
           inherited = fallback_script;
-        scripts[index - first] = inherited;
+        (*script_scratch)[index - first] = inherited;
       }
 
       for (std::size_t segment_first = first; segment_first < end;) {
-        const std::uint32_t script = scripts[segment_first - first];
+        const std::uint32_t script = (*script_scratch)[segment_first - first];
         std::size_t segment_end = segment_first + 1;
-        while (segment_end < end && scripts[segment_end - first] == script)
+        while (segment_end < end &&
+               (*script_scratch)[segment_end - first] == script)
           ++segment_end;
         FriBidiStrIndex visual_first = logical_to_visual[segment_first];
         for (std::size_t index = segment_first + 1; index < segment_end;

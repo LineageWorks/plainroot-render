@@ -236,10 +236,12 @@ typedef enum plainroot_render_text_visual_window_status_v1 {
  * bytes remain caller-owned for the call. The renderer resolves paragraph
  * bidi/script/fallback, then retains only complete glyph clusters around the
  * document-absolute anchor. The returned x coordinates place that anchor at
- * zero. The scratch budget is preflighted against the minimum decode arrays,
- * then checked against tracked capacities during layout. Output is checked
- * against tracked capacities. Implementation and third-party allocator
- * overhead may add to both estimates. */
+ * zero. Before scanning, the scratch budget is checked against a conservative
+ * worst-case estimate for project-owned paragraph analysis arrays, including
+ * one code point and bidi/script run per source byte. Reserved capacities are
+ * checked before scanning and tracked capacities are checked during shaping.
+ * Output is checked against tracked capacities. ICU, FriBidi, HarfBuzz,
+ * allocator, and implementation overhead may add to these estimates. */
 typedef struct plainroot_render_text_visual_window_options_v1 {
   uint32_t struct_size;
   plainroot_render_text_layout_options_v1 paragraph;
