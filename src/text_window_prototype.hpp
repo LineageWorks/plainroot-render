@@ -96,19 +96,18 @@ struct ProgressiveWindowResult final {
   bool used_bounded_ascii_path = false;
 };
 
-/* Benchmark-only representation of the editor's cached source facts. This
- * summary is built during document indexing; a viewport request must not scan
- * the complete logical paragraph to recreate it. */
+/* Experimental summary representation used by benchmark candidates. The
+ * summary is built during indexing; a viewport request must not scan the
+ * complete logical paragraph to recreate it. */
 struct PrintableAsciiParagraphSummary final {
   std::uint64_t paragraph_byte_length = 0;
   std::array<std::uint64_t, 2> printable_characters{};
   bool starts_with_ascii_letter = false;
 };
 
-/* Benchmark-only prototype: resolve the complete paragraph, then shape the
+/* Benchmark comparison path: resolve the complete paragraph, then shape the
  * intersections of a logical byte window with its bidi/script runs. Each
- * returned fragment owns only the selected item text and glyphs. This does
- * not define the eventual public viewport-window API. */
+ * returned fragment owns only the selected item text and glyphs. */
 Result
 shape_logical_range(const plainroot_render_text_context *context,
                     const plainroot_render_text_layout_options_v1 *options,
@@ -116,13 +115,10 @@ shape_logical_range(const plainroot_render_text_context *context,
                     std::size_t range_end, std::size_t output_budget_bytes,
                     std::size_t paragraph_scratch_budget_bytes);
 
-/* Benchmark-only visual-window prototype. Full bidi/script runs are shaped
- * one at a time to determine visual extents and the requested offset+affinity
- * anchor. Only complete HarfBuzz clusters intersecting those extents are
- * reshaped and retained. Fragments contain glyph output; the result-level
- * caret map preserves paragraph bidi affinity at clipped fragment edges.
- * Returned glyph and caret x coordinates share a local frame with the
- * requested anchor at x=0. */
+/* Benchmark comparison path. Full bidi/script runs are shaped one at a time
+ * to determine visual extents and the requested offset+affinity anchor. Only
+ * complete HarfBuzz clusters intersecting those extents are reshaped and
+ * retained. */
 VisualWindowResult
 shape_visual_window(const plainroot_render_text_context *context,
                     const plainroot_render_text_layout_options_v1 *options,
@@ -132,9 +128,9 @@ shape_visual_window(const plainroot_render_text_context *context,
                     float extent_after, std::size_t output_budget_bytes,
                     std::size_t paragraph_scratch_budget_bytes);
 
-/* Benchmark-only prototype. It resolves the complete paragraph into
- * direction/script runs, progressively shapes the anchor run, and walks
- * adjacent visual runs as needed to cover the requested extents. */
+/* Internal engine for the public visual-window API. It resolves the complete
+ * paragraph into direction/script runs, progressively shapes the anchor run,
+ * and walks adjacent visual runs as needed to cover the requested extents. */
 ProgressiveWindowResult shape_progressive_visual_window(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options,
@@ -143,7 +139,7 @@ ProgressiveWindowResult shape_progressive_visual_window(
     std::size_t output_budget_bytes, std::size_t paragraph_scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes);
 
-/* Benchmark-only bounded-analysis path for single-line printable ASCII text
+/* Experimental bounded-analysis path for single-line printable ASCII text
  * with LTR paragraph direction. It scans the source once, builds only a local
  * byte/grapheme window around the anchor, and returns resource_limit when that
  * bounded context cannot produce a stable viewport. */
@@ -155,7 +151,7 @@ ProgressiveWindowResult shape_progressive_ascii_visual_window(
     std::size_t output_budget_bytes, std::size_t paragraph_scratch_budget_bytes,
     std::size_t shaping_work_budget_bytes);
 
-/* Benchmark-only cached-summary path. options->utf8 is a bounded source
+/* Experimental cached-summary path. options->utf8 is a bounded source
  * slice; paragraph_byte_base and summary describe the complete paragraph.
  * The slice must contain the requested document-absolute anchor. */
 ProgressiveWindowResult shape_progressive_ascii_visual_window_from_slice(

@@ -16,6 +16,8 @@ typedef struct plainroot_render_text_context plainroot_render_text_context;
 typedef struct plainroot_render_text_layout plainroot_render_text_layout;
 typedef struct plainroot_render_text_paragraph_layout
     plainroot_render_text_paragraph_layout;
+typedef struct plainroot_render_text_visual_window_v1
+    plainroot_render_text_visual_window_v1;
 
 typedef enum plainroot_render_text_direction_v1 {
   PLAINROOT_RENDER_TEXT_LTR = 1,
@@ -219,6 +221,82 @@ typedef struct plainroot_render_text_caret_stop_v1 {
   float x;
 } plainroot_render_text_caret_stop_v1;
 
+typedef enum plainroot_render_text_visual_window_status_v1 {
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_INVALID_REQUEST = 0,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK = 1,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_UNSUPPORTED_FONT_SET = 2,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_RESOURCE_LIMIT = 3,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_BIDI_ANALYSIS_FAILED = 4,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_SHAPING_FAILED = 5,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_UNSUPPORTED_VISUAL_RUNS = 6,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_ANCHOR_NOT_FOUND = 7,
+} plainroot_render_text_visual_window_status_v1;
+
+/* A bounded visual viewport over one complete logical paragraph. The input
+ * bytes remain caller-owned for the call. The renderer resolves paragraph
+ * bidi/script/fallback, then retains only complete glyph clusters around the
+ * document-absolute anchor. The returned x coordinates place that anchor at
+ * zero. Scratch and output budgets are checked against tracked capacities;
+ * implementation and third-party allocator overhead may add to them. */
+typedef struct plainroot_render_text_visual_window_options_v1 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v1 paragraph;
+  uint64_t document_byte_base;
+  uint64_t anchor_document_byte_offset;
+  uint32_t anchor_affinity;
+  float extent_before;
+  float extent_after;
+  uint64_t output_budget_bytes;
+  uint64_t paragraph_scratch_budget_bytes;
+  uint64_t shaping_work_budget_bytes;
+} plainroot_render_text_visual_window_options_v1;
+
+typedef struct plainroot_render_text_visual_window_metrics_v1 {
+  uint32_t struct_size;
+  uint32_t status;
+  uint64_t anchor_document_byte_offset;
+  uint32_t anchor_affinity;
+  uint32_t reserved;
+  size_t fragment_count;
+  size_t caret_count;
+  size_t glyph_count;
+  uint64_t shaped_source_bytes;
+  uint64_t source_bytes_scanned;
+  uint64_t paragraph_scratch_bytes_estimate;
+  uint64_t output_bytes_estimate;
+  uint64_t expansion_iterations;
+  uint64_t visual_runs_shaped;
+  double paragraph_decode_ms;
+  double bidi_itemization_ms;
+  double progressive_shaping_ms;
+  float actual_visual_left;
+  float actual_visual_right;
+  uint32_t touches_visual_left_run_edge;
+  uint32_t touches_visual_right_run_edge;
+  float visual_left_run_edge_x;
+  float visual_right_run_edge_x;
+} plainroot_render_text_visual_window_metrics_v1;
+
+typedef struct plainroot_render_text_visual_window_fragment_v1 {
+  uint32_t struct_size;
+  uint32_t direction;
+  uint32_t script_tag;
+  uint32_t reserved;
+  uint64_t run_document_byte_start;
+  uint64_t run_document_byte_end;
+  uint64_t document_byte_start;
+  uint64_t document_byte_end;
+  size_t visual_order;
+  const plainroot_render_text_layout *layout;
+} plainroot_render_text_visual_window_fragment_v1;
+
+typedef struct plainroot_render_text_visual_window_caret_v1 {
+  uint32_t struct_size;
+  uint32_t affinity;
+  uint64_t document_byte_offset;
+  float x;
+} plainroot_render_text_visual_window_caret_v1;
+
 /* One source run in a paragraph. Runs are shaped independently, so callers
  * can apply styles and links to run boundaries without leaking those concepts
  * into the renderer. The paragraph layout places their shaped fragments on
@@ -380,6 +458,25 @@ PLAINROOT_RENDER_API int plainroot_render_text_layout_caret_stop_v1(
 PLAINROOT_RENDER_API int plainroot_render_text_layout_hit_test_v1(
     const plainroot_render_text_layout *layout, float x,
     plainroot_render_text_caret_stop_v1 *stop);
+
+/* The result owns its fragments and caret map. Fragment layouts are borrowed
+ * until the visual-window result is destroyed. Invalid request data still
+ * returns a result with an explicit status; NULL indicates allocation failure. */
+PLAINROOT_RENDER_API plainroot_render_text_visual_window_v1 *
+plainroot_render_text_visual_window_create_v1(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_visual_window_options_v1 *options);
+PLAINROOT_RENDER_API void plainroot_render_text_visual_window_destroy_v1(
+    plainroot_render_text_visual_window_v1 *window);
+PLAINROOT_RENDER_API int plainroot_render_text_visual_window_get_metrics_v1(
+    const plainroot_render_text_visual_window_v1 *window,
+    plainroot_render_text_visual_window_metrics_v1 *metrics);
+PLAINROOT_RENDER_API int plainroot_render_text_visual_window_get_fragment_v1(
+    const plainroot_render_text_visual_window_v1 *window, size_t index,
+    plainroot_render_text_visual_window_fragment_v1 *fragment);
+PLAINROOT_RENDER_API int plainroot_render_text_visual_window_get_caret_v1(
+    const plainroot_render_text_visual_window_v1 *window, size_t index,
+    plainroot_render_text_visual_window_caret_v1 *caret);
 
 /* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
  * explicit line feeds, then resolve visual fragment order with the Unicode

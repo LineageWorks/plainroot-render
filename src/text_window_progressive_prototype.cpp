@@ -37,7 +37,8 @@ ProgressiveWindowResult shape_progressive_visual_window(
         options->utf8_length == 0 || options->utf8_length > INT_MAX ||
         output_budget_bytes == 0 || paragraph_scratch_budget_bytes == 0 ||
         shaping_work_budget_bytes == 0 ||
-        anchor_affinity > PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING ||
+        (anchor_affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING &&
+         anchor_affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING) ||
         !std::isfinite(extent_before) || !std::isfinite(extent_after) ||
         extent_before < 0.0F || extent_after < 0.0F ||
         (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
