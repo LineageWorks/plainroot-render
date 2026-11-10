@@ -101,6 +101,31 @@ typedef struct plainroot_render_text_layout_options_v2 {
   float line_height;
 } plainroot_render_text_layout_options_v2;
 
+/* Exact facts about a complete, simple LTR paragraph whose bytes are all
+ * printable ASCII and whose first character is a Latin letter. The caller
+ * builds this summary while indexing the paragraph and keeps it associated
+ * with that source revision. It lets a bounded paragraph slice retain full-
+ * paragraph font fallback without rescanning the complete paragraph. */
+typedef struct plainroot_render_text_ascii_summary_v1 {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint64_t paragraph_byte_length;
+  uint64_t source_slice_byte_offset;
+  uint64_t printable_ascii_characters[2];
+} plainroot_render_text_ascii_summary_v1;
+
+#define PLAINROOT_RENDER_TEXT_ASCII_SUMMARY_SIMPLE_LTR_V1 1u
+
+/* V3 adds an exact whole-paragraph ASCII summary for the bounded UTF-8 slice
+ * in base.base. Slice offsets and layout coordinates remain caller-owned and
+ * local to the supplied slice. Unsupported or inconsistent summaries fail
+ * layout creation instead of silently using a different fallback font. */
+typedef struct plainroot_render_text_layout_options_v3 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v2 base;
+  plainroot_render_text_ascii_summary_v1 paragraph_summary;
+} plainroot_render_text_layout_options_v3;
+
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
@@ -258,6 +283,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_v2(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v2 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_v3(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_layout_options_v3 *options);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(
