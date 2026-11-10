@@ -384,7 +384,10 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     const plainroot_render_text_layout_options_v1* options,
     const char *shaping_context_utf8,
     uint32_t shaping_context_utf8_length,
-    uint32_t shaping_context_item_offset) {
+    uint32_t shaping_context_item_offset,
+    bool resolve_bidi_from_complete_context = false,
+    uint32_t paragraph_direction =
+        PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO) {
   if (context == nullptr || context->fonts.empty() || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
@@ -401,6 +404,9 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
         (options->utf8_length != 0 &&
          std::memcmp(shaping_context_utf8 + shaping_context_item_offset,
                      options->utf8, options->utf8_length) != 0))) ||
+      (resolve_bidi_from_complete_context &&
+       (shaping_context_utf8 == nullptr ||
+        paragraph_direction > PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL)) ||
       !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
       options->font_size > 4096.0F ||
       (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
@@ -429,11 +435,21 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
       size_t font_index;
     };
 
-    std::vector<Codepoint> codepoints;
-    std::vector<FriBidiChar> logical;
-    for (size_t offset = 0; offset < options->utf8_length;) {
+    const char* paragraph_utf8 = resolve_bidi_from_complete_context
+                                     ? shaping_context_utf8
+                                     : options->utf8;
+    const uint32_t paragraph_utf8_length = resolve_bidi_from_complete_context
+                                               ? shaping_context_utf8_length
+                                               : options->utf8_length;
+    const uint32_t item_offset =
+        resolve_bidi_from_complete_context ? shaping_context_item_offset : 0;
+    const uint32_t item_end = item_offset + options->utf8_length;
+
+    std::vector<Codepoint> paragraph_codepoints;
+    std::vector<FriBidiChar> paragraph_logical;
+    for (size_t offset = 0; offset < paragraph_utf8_length;) {
       const size_t start = offset;
-      const auto first = static_cast<unsigned char>(options->utf8[offset++]);
+      const auto first = static_cast<unsigned char>(paragraph_utf8[offset++]);
       uint32_t value = first;
       size_t extra = 0;
       if (first >= 0xf0) {
@@ -448,35 +464,81 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
       }
       for (size_t index = 0; index < extra; ++index)
         value = (value << 6) |
-                (static_cast<unsigned char>(options->utf8[offset++]) & 0x3f);
-      codepoints.push_back({static_cast<FriBidiChar>(value), start,
-                            offset - start});
-      logical.push_back(static_cast<FriBidiChar>(value));
+                (static_cast<unsigned char>(paragraph_utf8[offset++]) & 0x3f);
+      paragraph_codepoints.push_back({static_cast<FriBidiChar>(value), start,
+                                      offset - start});
+      paragraph_logical.push_back(static_cast<FriBidiChar>(value));
     }
 
-    const auto count = static_cast<FriBidiStrIndex>(logical.size());
-    std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
-    std::vector<FriBidiLevel> levels(logical.size());
-    FriBidiParType base_direction =
-        options->direction == PLAINROOT_RENDER_TEXT_RTL ? FRIBIDI_PAR_RTL
-                                                       : FRIBIDI_PAR_LTR;
-    if (fribidi_log2vis(logical.data(), count, &base_direction, nullptr,
-                        logical_to_visual.data(), nullptr,
-                        levels.data()) == 0)
+    const auto count = static_cast<FriBidiStrIndex>(paragraph_logical.size());
+    std::vector<FriBidiStrIndex> paragraph_logical_to_visual(
+        paragraph_logical.size());
+    std::vector<FriBidiLevel> paragraph_levels(paragraph_logical.size());
+    FriBidiParType base_direction = FRIBIDI_PAR_LTR;
+    if (resolve_bidi_from_complete_context) {
+      switch (paragraph_direction) {
+      case PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO:
+        base_direction = FRIBIDI_PAR_ON;
+        break;
+      case PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR:
+        base_direction = FRIBIDI_PAR_LTR;
+        break;
+      case PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL:
+        base_direction = FRIBIDI_PAR_RTL;
+        break;
+      }
+    } else {
+      base_direction = options->direction == PLAINROOT_RENDER_TEXT_RTL
+                           ? FRIBIDI_PAR_RTL
+                           : FRIBIDI_PAR_LTR;
+    }
+    if (fribidi_log2vis(paragraph_logical.data(), count, &base_direction,
+                        nullptr, paragraph_logical_to_visual.data(), nullptr,
+                        paragraph_levels.data()) == 0)
       return nullptr;
 
+    const uint32_t resolved_direction = base_direction == FRIBIDI_PAR_RTL
+                                            ? PLAINROOT_RENDER_TEXT_RTL
+                                            : PLAINROOT_RENDER_TEXT_LTR;
+    size_t item_first_codepoint = paragraph_codepoints.size();
+    size_t item_end_codepoint = paragraph_codepoints.size();
+    for (size_t index = 0; index < paragraph_codepoints.size(); ++index) {
+      const auto& codepoint = paragraph_codepoints[index];
+      if (codepoint.byte_offset == item_offset)
+        item_first_codepoint = index;
+      if (codepoint.byte_offset + codepoint.byte_length == item_end)
+        item_end_codepoint = index + 1;
+    }
+    if (item_first_codepoint == paragraph_codepoints.size() ||
+        item_end_codepoint < item_first_codepoint ||
+        (options->utf8_length != 0 &&
+         item_end_codepoint == paragraph_codepoints.size() &&
+         paragraph_codepoints.back().byte_offset +
+                 paragraph_codepoints.back().byte_length !=
+             item_end))
+      return nullptr;
+
+    std::vector<Codepoint> codepoints;
+    codepoints.reserve(item_end_codepoint - item_first_codepoint);
+    for (size_t index = item_first_codepoint; index < item_end_codepoint;
+         ++index) {
+      const auto& source = paragraph_codepoints[index];
+      codepoints.push_back(
+          {source.value, source.byte_offset - item_offset, source.byte_length});
+    }
+
     std::vector<VisualRun> runs;
-    for (size_t first = 0; first < codepoints.size();) {
-      const bool rtl = FRIBIDI_LEVEL_IS_RTL(levels[first]);
+    for (size_t first = 0; first < paragraph_codepoints.size();) {
+      const bool rtl = FRIBIDI_LEVEL_IS_RTL(paragraph_levels[first]);
       size_t end = first + 1;
-      while (end < codepoints.size() &&
-             FRIBIDI_LEVEL_IS_RTL(levels[end]) == rtl)
+      while (end < paragraph_codepoints.size() &&
+             FRIBIDI_LEVEL_IS_RTL(paragraph_levels[end]) == rtl)
         ++end;
       std::vector<uint32_t> scripts(end - first, 0);
       uint32_t last_strong = 0;
       for (size_t index = first; index < end; ++index) {
         const auto script = hb_unicode_script(
-            hb_unicode_funcs_get_default(), codepoints[index].value);
+            hb_unicode_funcs_get_default(), paragraph_codepoints[index].value);
         if (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED ||
             script == HB_SCRIPT_UNKNOWN)
           continue;
@@ -502,16 +564,22 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
         while (segment_end < end &&
                scripts[segment_end - first] == script_tag)
           ++segment_end;
-        FriBidiStrIndex segment_visual_first =
-            logical_to_visual[segment_first];
-        for (size_t index = segment_first + 1; index < segment_end; ++index)
-          segment_visual_first = std::min(segment_visual_first,
-                                          logical_to_visual[index]);
         const auto font_index =
             plainroot::render::text_detail::fallback_font_for(
-                context, logical, segment_first, segment_end);
-        runs.push_back({segment_first, segment_end, segment_visual_first, rtl,
-                        script_tag, font_index});
+                context, paragraph_logical, segment_first, segment_end);
+        const size_t selected_first =
+            std::max(segment_first, item_first_codepoint);
+        const size_t selected_end = std::min(segment_end, item_end_codepoint);
+        if (selected_first < selected_end) {
+          FriBidiStrIndex selected_visual_first =
+              paragraph_logical_to_visual[selected_first];
+          for (size_t index = selected_first + 1; index < selected_end; ++index)
+            selected_visual_first = std::min(
+                selected_visual_first, paragraph_logical_to_visual[index]);
+          runs.push_back({selected_first - item_first_codepoint,
+                          selected_end - item_first_codepoint,
+                          selected_visual_first, rtl, script_tag, font_index});
+        }
         segment_first = segment_end;
       }
       first = end;
@@ -521,11 +589,15 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     });
 
     if (runs.size() == 1 && !runs.front().rtl &&
-        options->direction == PLAINROOT_RENDER_TEXT_LTR)
+        resolved_direction == PLAINROOT_RENDER_TEXT_LTR) {
+      auto run_options = *options;
+      run_options.direction = PLAINROOT_RENDER_TEXT_LTR;
+      run_options.script_tag = runs.front().script_tag;
       return create_shaped_layout(context->fonts[runs.front().font_index],
-                                  options, shaping_context_utf8,
+                                  &run_options, shaping_context_utf8,
                                   shaping_context_utf8_length,
                                   shaping_context_item_offset);
+    }
 
     auto layout = std::make_unique<plainroot_render_text_layout>();
     layout->font = context->fonts.front();
@@ -775,6 +847,61 @@ plainroot_render_text_layout *plainroot_render_text_layout_create_v6(
         options->shaping_context_utf8_length,
         options->shaping_context_item_offset);
     if (layout == nullptr) return nullptr;
+    if (!apply_text_layout_options_v2(layout, &options->base)) {
+      plainroot_render_text_layout_destroy(layout);
+      return nullptr;
+    }
+    return layout;
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+plainroot_render_text_layout* plainroot_render_text_layout_create_v7(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v7* options) {
+  if (context == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      options->base.base.struct_size != sizeof(options->base.base) ||
+      options->paragraph_utf8 == nullptr ||
+      options->paragraph_utf8_length == 0 ||
+      options->paragraph_utf8_length >
+          PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 ||
+      std::memchr(options->paragraph_utf8, '\n',
+                  options->paragraph_utf8_length) != nullptr ||
+      std::memchr(options->paragraph_utf8, '\r',
+                  options->paragraph_utf8_length) != nullptr ||
+      options->item_offset > options->paragraph_utf8_length ||
+      options->base.base.utf8 == nullptr ||
+      options->base.base.utf8_length == 0 ||
+      options->base.base.utf8_length >
+          options->paragraph_utf8_length - options->item_offset ||
+      (options->paragraph_direction !=
+           PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO &&
+       options->paragraph_direction !=
+           PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR &&
+       options->paragraph_direction !=
+           PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL) ||
+      !std::isfinite(options->base.font_weight) ||
+      options->base.font_weight < 1.0F || options->base.font_weight > 1000.0F ||
+      !std::isfinite(options->base.letter_spacing) ||
+      std::abs(options->base.letter_spacing) > 4096.0F ||
+      !std::isfinite(options->base.line_height) ||
+      options->base.line_height < 0.0F || options->base.line_height > 16384.0F)
+    return nullptr;
+  try {
+    plainroot_render_text_context weighted;
+    weighted.fonts.reserve(context->fonts.size());
+    for (const auto& font : context->fonts)
+      weighted.fonts.push_back(plainroot_render_text_font_with_weight(
+          font, options->base.font_weight));
+    auto* layout = create_text_layout_with_context_v1(
+        &weighted, &options->base.base, options->paragraph_utf8,
+        options->paragraph_utf8_length, options->item_offset, true,
+        options->paragraph_direction);
+    if (layout == nullptr)
+      return nullptr;
     if (!apply_text_layout_options_v2(layout, &options->base)) {
       plainroot_render_text_layout_destroy(layout);
       return nullptr;

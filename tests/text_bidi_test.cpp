@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -81,6 +82,28 @@ Layout create_layout(plainroot_render_text_context* context,
   options.direction = direction;
   options.language = language;
   return Layout(plainroot_render_text_layout_create_v1(context, &options));
+}
+
+Layout create_complete_context_layout(plainroot_render_text_context* context,
+                                      std::string_view paragraph,
+                                      std::string_view item, size_t item_offset,
+                                      uint32_t fallback_direction,
+                                      uint32_t paragraph_direction) {
+  plainroot_render_text_layout_options_v7 options{};
+  options.struct_size = sizeof(options);
+  options.base.struct_size = sizeof(options.base);
+  options.base.base.struct_size = sizeof(options.base.base);
+  options.base.base.utf8 = item.data();
+  options.base.base.utf8_length = static_cast<uint32_t>(item.size());
+  options.base.base.font_size = 24.0F;
+  options.base.base.direction = fallback_direction;
+  options.base.base.language = "und";
+  options.base.font_weight = 400.0F;
+  options.paragraph_utf8 = paragraph.data();
+  options.paragraph_utf8_length = static_cast<uint32_t>(paragraph.size());
+  options.item_offset = static_cast<uint32_t>(item_offset);
+  options.paragraph_direction = paragraph_direction;
+  return Layout(plainroot_render_text_layout_create_v7(context, &options));
 }
 
 std::vector<plainroot_render_text_glyph_v1> get_glyphs(
@@ -194,6 +217,91 @@ void check_arabic_joining(plainroot_render_text_context* context) {
         "Arabic word shaping uses contextual joining forms");
 }
 
+void check_complete_paragraph_slice(plainroot_render_text_context* context) {
+  constexpr std::string_view paragraph =
+      "abc (\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d) xyz";
+  constexpr std::string_view item = "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d";
+  const size_t item_offset = paragraph.find(item);
+  check(item_offset != std::string_view::npos,
+        "locates a Hebrew item inside its full paragraph");
+  if (item_offset == std::string_view::npos)
+    return;
+
+  auto reference = create_layout(context, std::string(paragraph),
+                                 PLAINROOT_RENDER_TEXT_LTR, "he");
+  auto slice = create_complete_context_layout(
+      context, paragraph, item, item_offset, PLAINROOT_RENDER_TEXT_LTR,
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO);
+  auto line_break_context = create_complete_context_layout(
+      context, "abc\nxyz", "abc", 0, PLAINROOT_RENDER_TEXT_LTR,
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO);
+  check(line_break_context == nullptr,
+        "rejects line breaks in a complete paragraph context");
+  check(reference != nullptr && slice != nullptr,
+        "layouts a bounded item with its complete mixed-direction paragraph");
+  if (!reference || !slice)
+    return;
+
+  const auto reference_glyphs = get_glyphs(reference.get());
+  const auto slice_glyphs = get_glyphs(slice.get());
+  std::vector<plainroot_render_text_glyph_v1> expected;
+  for (const auto& glyph : reference_glyphs) {
+    if (glyph.cluster >= item_offset &&
+        glyph.cluster < item_offset + item.size())
+      expected.push_back(glyph);
+  }
+  check(!expected.empty() && expected.size() == slice_glyphs.size(),
+        "slice and full-paragraph layout contain the same Hebrew glyph count");
+  if (expected.size() != slice_glyphs.size())
+    return;
+
+  float reference_left = std::numeric_limits<float>::infinity();
+  float slice_left = std::numeric_limits<float>::infinity();
+  for (const auto& glyph : expected)
+    reference_left =
+        std::min(reference_left, std::min(glyph.x, glyph.x + glyph.advance_x));
+  for (const auto& glyph : slice_glyphs)
+    slice_left =
+        std::min(slice_left, std::min(glyph.x, glyph.x + glyph.advance_x));
+  for (size_t index = 0; index < expected.size(); ++index) {
+    check(slice_glyphs[index].glyph_id == expected[index].glyph_id &&
+              slice_glyphs[index].cluster + item_offset ==
+                  expected[index].cluster,
+          "complete-context slice preserves glyph identity and source offset");
+    check(std::abs((slice_glyphs[index].x - slice_left) -
+                   (expected[index].x - reference_left)) < 0.05F &&
+              std::abs(slice_glyphs[index].advance_x -
+                       expected[index].advance_x) < 0.05F,
+          "complete-context slice preserves local visual positions");
+  }
+
+  constexpr std::string_view ltr_paragraph = "Plainroot";
+  auto ltr_reference = create_layout(
+      context, std::string(ltr_paragraph), PLAINROOT_RENDER_TEXT_LTR, "en");
+  auto ltr_auto = create_complete_context_layout(
+      context, ltr_paragraph, ltr_paragraph, 0, PLAINROOT_RENDER_TEXT_RTL,
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO);
+  check(ltr_reference != nullptr && ltr_auto != nullptr,
+        "AUTO paragraph direction overrides a different fallback direction");
+  if (ltr_reference && ltr_auto) {
+    const auto reference_ltr_glyphs = get_glyphs(ltr_reference.get());
+    const auto auto_ltr_glyphs = get_glyphs(ltr_auto.get());
+    check(reference_ltr_glyphs.size() == auto_ltr_glyphs.size(),
+          "AUTO direction preserves LTR glyph count");
+    for (size_t index = 0;
+         index < std::min(reference_ltr_glyphs.size(), auto_ltr_glyphs.size());
+         ++index) {
+      check(reference_ltr_glyphs[index].glyph_id ==
+                    auto_ltr_glyphs[index].glyph_id &&
+                reference_ltr_glyphs[index].cluster ==
+                    auto_ltr_glyphs[index].cluster &&
+                std::abs(reference_ltr_glyphs[index].x -
+                         auto_ltr_glyphs[index].x) < 0.05F,
+            "AUTO direction shapes in paragraph-resolved LTR order");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -207,6 +315,7 @@ int main() {
   if (!context) return 1;
 
   check_arabic_joining(context.get());
+  check_complete_paragraph_slice(context.get());
   check_mixed_direction(context.get(), "مرحبا PlainrootDE 123", "ar",
                         "creates a mixed Arabic and Latin layout");
   check_mixed_direction(context.get(), "שלום PlainrootDE 123", "he",

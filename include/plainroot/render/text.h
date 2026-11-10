@@ -187,6 +187,27 @@ typedef struct plainroot_render_text_layout_options_v6 {
   uint32_t shaping_context_item_offset;
 } plainroot_render_text_layout_options_v6;
 
+/* AUTO uses the Unicode paragraph algorithm's default first-strong base
+ * direction. LTR and RTL force a paragraph base direction. */
+typedef enum plainroot_render_text_paragraph_direction_v1 {
+  PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO = 0,
+  PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR = 1,
+  PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL = 2,
+} plainroot_render_text_paragraph_direction_v1;
+
+/* V7 uses a complete, bounded paragraph snapshot for bidi resolution and
+ * HarfBuzz shaping context, while shaping and retaining only the item in base.
+ * paragraph_utf8 must contain one complete paragraph without CR/LF line
+ * breaks; item_offset identifies base.base.utf8 inside that paragraph. */
+typedef struct plainroot_render_text_layout_options_v7 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v2 base;
+  const char* paragraph_utf8;
+  uint32_t paragraph_utf8_length;
+  uint32_t item_offset;
+  uint32_t paragraph_direction;
+} plainroot_render_text_layout_options_v7;
+
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
@@ -488,6 +509,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_v6(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v6 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout*
+plainroot_render_text_layout_create_v7(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v7* options);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(
