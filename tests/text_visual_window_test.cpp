@@ -103,6 +103,8 @@ int main() {
         "reports the public OK status for mixed Arabic and Latin text");
   check(metrics.anchor_document_byte_offset == document_base + anchor_local,
         "preserves the document-absolute anchor");
+  check(metrics.source_bytes_scanned == paragraph.size(),
+        "reports the complete paragraph scan performed for bidi analysis");
   check(metrics.fragment_count > 0 && metrics.caret_count > 0 &&
             metrics.glyph_count > 0,
         "returns bounded visual fragments, glyphs, and caret stops");
@@ -164,8 +166,31 @@ int main() {
             plainroot_render_text_visual_window_get_metrics_v1(
                 limited.get(), &limited_metrics) != 0 &&
             limited_metrics.status ==
-                PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_RESOURCE_LIMIT,
-        "reports a tracked paragraph-scratch budget failure");
+                PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_RESOURCE_LIMIT &&
+            limited_metrics.source_bytes_scanned == 0 &&
+            limited_metrics.paragraph_decode_ms == 0.0,
+        "rejects a scratch budget below mandatory arrays before scanning");
+
+  std::string oversized_paragraph(64 * 1024, 'a');
+  options.paragraph.utf8 = oversized_paragraph.data();
+  options.paragraph.utf8_length =
+      static_cast<std::uint32_t>(oversized_paragraph.size());
+  options.document_byte_base = 0;
+  options.anchor_document_byte_offset = oversized_paragraph.size() / 2;
+  options.paragraph_scratch_budget_bytes = 1024 * 1024;
+  Window oversized_limited(plainroot_render_text_visual_window_create_v1(
+      context.get(), &options));
+  plainroot_render_text_visual_window_metrics_v1 oversized_metrics{};
+  oversized_metrics.struct_size = sizeof(oversized_metrics);
+  check(oversized_limited != nullptr &&
+            plainroot_render_text_visual_window_get_metrics_v1(
+                oversized_limited.get(), &oversized_metrics) != 0 &&
+            oversized_metrics.status ==
+                PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_RESOURCE_LIMIT &&
+            oversized_metrics.source_bytes_scanned == 0 &&
+            oversized_metrics.paragraph_scratch_bytes_estimate >
+                options.paragraph_scratch_budget_bytes,
+        "preflights a long paragraph before allocating decode arrays");
 
   return failures == 0 ? 0 : 1;
 }
