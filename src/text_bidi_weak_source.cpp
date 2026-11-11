@@ -40,7 +40,7 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
         paragraph, 0, window_byte_offset,
         window_byte_offset + window_byte_length, false,
         detail::initial_bidi_weak_state(result->paragraph_level), nullptr,
-        result);
+        nullptr, result);
     result->status = status;
     return status;
   } catch (...) {
@@ -116,7 +116,7 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     status = scan_window_from_state(
         paragraph, checkpoint.source_byte_offset, window_byte_offset,
         window_byte_offset + window_byte_length, true, checkpoint.state,
-        &index.long_terminator_runs, result);
+        &index.long_terminator_runs, &index.long_neutral_runs, result);
     result->status = status;
     return status;
   } catch (...) {

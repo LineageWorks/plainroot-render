@@ -22,6 +22,7 @@ enum class BidiExplicitWindowStatus {
   paragraph_separator,
   unsupported_fsi,
   unsupported_isolates,
+  unsupported_embedding_levels,
   resource_limit,
   source_read_failed,
   source_changed,

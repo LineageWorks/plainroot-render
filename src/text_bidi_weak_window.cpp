@@ -74,7 +74,7 @@ void apply_patches(BidiExplicitWindow *result, const BidiWeakStepResult& step) {
         });
     while (item != result->items.end() &&
            item->source_byte_offset < patch.source_byte_end) {
-      item->weak_bidi_type = patch.type;
+      if (!item->removed_from_implicit) item->weak_bidi_type = patch.type;
       ++item;
     }
   }
@@ -108,6 +108,42 @@ void cache_et_run_resolution(BidiWeakIndex *index, std::uint32_t run_start,
   }
 }
 
+void cache_neutral_run_resolution(BidiWeakIndex *index,
+                                  std::uint32_t run_start,
+                                  std::uint32_t run_end,
+                                  std::int8_t resolved_type) {
+  const auto first = std::upper_bound(
+      index->checkpoints.begin(), index->checkpoints.end(), run_start,
+      [](std::uint32_t offset, const BidiWeakCheckpoint &checkpoint) {
+        return offset < checkpoint.source_byte_offset;
+      });
+  const auto last = std::upper_bound(
+      first, index->checkpoints.end(), run_end,
+      [](std::uint32_t offset, const BidiWeakCheckpoint &checkpoint) {
+        return offset < checkpoint.source_byte_offset;
+      });
+  for (auto checkpoint = first; checkpoint != last; ++checkpoint) {
+    auto &state = checkpoint->state;
+    if (state.pending_neutral_run &&
+        state.pending_neutral_start_byte_offset == run_start) {
+      state.pending_neutral_byte_end = run_end;
+      state.pending_neutral_resolution_known = true;
+      state.pending_neutral_resolved_type = resolved_type;
+    } else if (state.pending_et_run &&
+               state.pending_et_start_byte_offset == run_start &&
+               state.pending_et_resolution_known &&
+               state.pending_et_resolved_type == U_OTHER_NEUTRAL) {
+      state.pending_neutral_run = true;
+      state.pending_neutral_start_byte_offset = run_start;
+      state.pending_neutral_byte_end = run_end;
+      state.pending_neutral_level = state.pending_et_level;
+      state.pending_neutral_previous_strong = state.previous_n_strong_type;
+      state.pending_neutral_resolution_known = true;
+      state.pending_neutral_resolved_type = resolved_type;
+    }
+  }
+}
+
 BidiWeakTerminatorRun make_long_et_run(std::uint32_t run_start,
                                        std::uint32_t run_end,
                                        std::int8_t resolved_type) {
@@ -119,6 +155,7 @@ BidiExplicitWindowStatus scan_window_from_state(
     std::size_t window_start, std::size_t window_end, bool stop_after_window,
     BidiWeakPassState state,
     const std::vector<BidiWeakTerminatorRun> *long_terminator_runs,
+    const std::vector<BidiWeakNeutralRun> *long_neutral_runs,
     BidiExplicitWindow *result) {
   if (scan_start > window_start || window_start >= window_end ||
       window_end > paragraph.size() ||
@@ -126,7 +163,9 @@ BidiExplicitWindowStatus scan_window_from_state(
     return BidiExplicitWindowStatus::invalid_request;
 
   bool pending_et_intersects_window = false;
+  bool pending_neutral_intersects_window = false;
   std::size_t long_terminator_run_index = 0;
+  std::size_t long_neutral_run_index = 0;
   if (long_terminator_runs != nullptr) {
     const auto run = std::lower_bound(
         long_terminator_runs->begin(), long_terminator_runs->end(), scan_start,
@@ -135,6 +174,15 @@ BidiExplicitWindowStatus scan_window_from_state(
         });
     long_terminator_run_index =
         static_cast<std::size_t>(run - long_terminator_runs->begin());
+  }
+  if (long_neutral_runs != nullptr) {
+    const auto run = std::lower_bound(
+        long_neutral_runs->begin(), long_neutral_runs->end(), scan_start,
+        [](const BidiWeakNeutralRun &candidate, std::size_t offset) {
+          return candidate.source_byte_start < offset;
+        });
+    long_neutral_run_index =
+        static_cast<std::size_t>(run - long_neutral_runs->begin());
   }
   std::size_t offset = scan_start;
   while (offset < paragraph.size()) {
@@ -153,6 +201,7 @@ BidiExplicitWindowStatus scan_window_from_state(
       state.pending_et_run = true;
       state.pending_et_start_byte_offset =
           long_run.source_byte_start;
+      state.pending_et_level = state.explicit_state.stack[0].level;
       state.pending_et_preceded_by_en =
           !state.pending_separator &&
           state.previous_resolved_type == U_EUROPEAN_NUMBER;
@@ -163,8 +212,23 @@ BidiExplicitWindowStatus scan_window_from_state(
       ++long_terminator_run_index;
     }
 
+    if (long_neutral_runs != nullptr &&
+        long_neutral_run_index < long_neutral_runs->size() &&
+        (*long_neutral_runs)[long_neutral_run_index].source_byte_start ==
+            source_start) {
+      const auto &long_run = (*long_neutral_runs)[long_neutral_run_index];
+      state.pending_neutral_run = true;
+      state.pending_neutral_resolution_known = true;
+      state.pending_neutral_start_byte_offset = long_run.source_byte_start;
+      state.pending_neutral_byte_end = long_run.source_byte_end;
+      state.pending_neutral_level = state.explicit_state.stack[0].level;
+      state.pending_neutral_resolved_type = long_run.resolved_type;
+      ++long_neutral_run_index;
+    }
+
     BidiWeakStepResult step;
     const bool had_pending_et = state.pending_et_run;
+    const bool had_pending_neutral = state.pending_neutral_run;
     const auto status = process_bidi_weak_codepoint(
         codepoint, static_cast<std::uint32_t>(source_start),
         static_cast<std::uint32_t>(offset), &state, &step);
@@ -183,13 +247,21 @@ BidiExplicitWindowStatus scan_window_from_state(
     apply_patches(result, step);
     if (had_pending_et && !state.pending_et_run)
       pending_et_intersects_window = false;
+    if (state.pending_neutral_run &&
+        !state.pending_neutral_resolution_known &&
+        state.pending_neutral_start_byte_offset < window_end &&
+        state.pending_neutral_byte_end > window_start)
+      pending_neutral_intersects_window = true;
+    if (had_pending_neutral && !state.pending_neutral_run)
+      pending_neutral_intersects_window = false;
 
     const bool pending_separator_intersects_window =
         state.pending_separator &&
         state.pending_separator_byte_offset >= window_start &&
         state.pending_separator_byte_offset < window_end;
     if (stop_after_window && offset >= window_end &&
-        !pending_et_intersects_window && !pending_separator_intersects_window)
+        !pending_et_intersects_window && !pending_separator_intersects_window &&
+        !pending_neutral_intersects_window)
       break;
   }
 
@@ -226,6 +298,7 @@ BidiExplicitWindowStatus build_weak_index(
       paragraph.size() / kBidiWeakCheckpointStrideBytes + 2;
   next.checkpoints.reserve(maximum_checkpoints);
   next.long_terminator_runs.reserve(maximum_checkpoints);
+  next.long_neutral_runs.reserve(maximum_checkpoints);
   BidiWeakPassState state = initial_bidi_weak_state(next.paragraph_level);
   next.checkpoints.push_back({0, state});
   std::size_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
@@ -270,28 +343,50 @@ BidiExplicitWindowStatus build_weak_index(
             pending_et_start, static_cast<std::uint32_t>(source_start),
             resolved_type));
     }
+    if (ignored.neutral_run_resolved) {
+      const auto run_start = ignored.neutral_run_start_byte_offset;
+      const auto run_end = ignored.neutral_run_byte_end;
+      cache_neutral_run_resolution(&next, run_start, run_end,
+                                   ignored.neutral_run_resolved_type);
+      if (run_end - run_start > kBidiWeakCheckpointStrideBytes)
+        next.long_neutral_runs.push_back(
+            {run_start, run_end, ignored.neutral_run_resolved_type});
+    }
   }
 
-  if (state.pending_et_run) {
+  if (state.pending_et_run || state.pending_neutral_run) {
+    const bool had_pending_et = state.pending_et_run;
     const auto pending_et_start = state.pending_et_start_byte_offset;
     BidiWeakStepResult final_step;
     detail::finish_bidi_weak_pass(static_cast<std::uint32_t>(paragraph.size()),
                                   &state, &final_step);
-    cache_et_run_resolution(&next, pending_et_start,
-                            static_cast<std::uint32_t>(paragraph.size()),
-                            state.previous_resolved_type);
-    if (paragraph.size() - pending_et_start >
-        kBidiWeakCheckpointStrideBytes)
-      next.long_terminator_runs.push_back(make_long_et_run(
-          pending_et_start, static_cast<std::uint32_t>(paragraph.size()),
-          state.previous_resolved_type));
+    if (had_pending_et && pending_et_start < paragraph.size()) {
+      cache_et_run_resolution(&next, pending_et_start,
+                              static_cast<std::uint32_t>(paragraph.size()),
+                              state.previous_resolved_type);
+      if (paragraph.size() - pending_et_start >
+          kBidiWeakCheckpointStrideBytes)
+        next.long_terminator_runs.push_back(make_long_et_run(
+            pending_et_start, static_cast<std::uint32_t>(paragraph.size()),
+            state.previous_resolved_type));
+    }
+    if (final_step.neutral_run_resolved) {
+      const auto run_start = final_step.neutral_run_start_byte_offset;
+      const auto run_end = final_step.neutral_run_byte_end;
+      cache_neutral_run_resolution(&next, run_start, run_end,
+                                   final_step.neutral_run_resolved_type);
+      if (run_end - run_start > kBidiWeakCheckpointStrideBytes)
+        next.long_neutral_runs.push_back(
+            {run_start, run_end, final_step.neutral_run_resolved_type});
+    }
   }
 
   next.borrowed_source = paragraph.data();
   next.source_byte_length = paragraph.size();
   next.retained_capacity_bytes =
       next.checkpoints.capacity() * sizeof(BidiWeakCheckpoint) +
-      next.long_terminator_runs.capacity() * sizeof(BidiWeakTerminatorRun);
+      next.long_terminator_runs.capacity() * sizeof(BidiWeakTerminatorRun) +
+      next.long_neutral_runs.capacity() * sizeof(BidiWeakNeutralRun);
   next.status = BidiExplicitWindowStatus::ok;
   *result = std::move(next);
   return result->status;
@@ -325,7 +420,8 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     status = scan_window_from_state(
         paragraph_utf8, 0, window_byte_offset,
         window_byte_offset + window_byte_length, false,
-        initial_bidi_weak_state(result->paragraph_level), nullptr, result);
+        initial_bidi_weak_state(result->paragraph_level), nullptr, nullptr,
+        result);
     result->status = status;
     return status;
   } catch (...) {
@@ -384,7 +480,7 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     const auto status = scan_window_from_state(
         paragraph_utf8, checkpoint.source_byte_offset, window_byte_offset,
         window_byte_offset + window_byte_length, true, checkpoint.state,
-        &index.long_terminator_runs, result);
+        &index.long_terminator_runs, &index.long_neutral_runs, result);
     result->status = status;
     return status;
   } catch (...) {

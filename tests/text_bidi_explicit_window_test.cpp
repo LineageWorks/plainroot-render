@@ -386,7 +386,8 @@ void large_source_retains_only_the_requested_window() {
     check(weak_index.retained_capacity_bytes <=
               (source_size / weak_index.checkpoint_stride_bytes + 2) *
                   (sizeof(plainroot::render::prototype::BidiWeakCheckpoint) +
-                   sizeof(plainroot::render::prototype::BidiWeakTerminatorRun)),
+                   sizeof(plainroot::render::prototype::BidiWeakTerminatorRun) +
+                   sizeof(plainroot::render::prototype::BidiWeakNeutralRun)),
           "weak bidi index memory is bounded by checkpoints and long runs");
     constexpr std::size_t profile_size = 256 * 1024 * 1024;
     constexpr std::size_t profile_checkpoints =
@@ -395,7 +396,8 @@ void large_source_retains_only_the_requested_window() {
         2;
     check(profile_checkpoints *
                   (sizeof(plainroot::render::prototype::BidiWeakCheckpoint) +
-                   sizeof(plainroot::render::prototype::BidiWeakTerminatorRun)) <
+                   sizeof(plainroot::render::prototype::BidiWeakTerminatorRun) +
+                   sizeof(plainroot::render::prototype::BidiWeakNeutralRun)) <
               64 * 1024 * 1024,
           "projected weak checkpoints and long runs fit the scratch budget");
 
@@ -454,8 +456,7 @@ void large_source_retains_only_the_requested_window() {
 }
 
 void weak_types_resolve_rules_one_through_seven() {
-  // W1 NSM inheritance, W2 EN after AL, W3 AL -> R, W4 separator between
-  // ENs, W5 ET adjacent to EN, W6 remaining ET -> ON, and W7 EN after L.
+  // W1-W7 weak resolution followed by N1-N2 neutral resolution.
   const std::u16string fixture = u"A\u0301 1.2 \u0627 3 $$4 $A2";
   const std::string paragraph = utf8(fixture);
   BidiExplicitWindow result;
@@ -466,19 +467,18 @@ void weak_types_resolve_rules_one_through_seven() {
   check(result.items.size() == fixture.size(),
         "weak bidi pass retains one item per requested code point");
   constexpr std::int8_t expected[] = {
-      U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,       U_WHITE_SPACE_NEUTRAL,
-      U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,
-      U_WHITE_SPACE_NEUTRAL, U_RIGHT_TO_LEFT,       U_WHITE_SPACE_NEUTRAL,
-      U_ARABIC_NUMBER,       U_WHITE_SPACE_NEUTRAL, U_OTHER_NEUTRAL,
-      U_OTHER_NEUTRAL,       U_ARABIC_NUMBER,       U_WHITE_SPACE_NEUTRAL,
-      U_OTHER_NEUTRAL,       U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,
+      U_LEFT_TO_RIGHT, U_LEFT_TO_RIGHT, U_LEFT_TO_RIGHT, U_LEFT_TO_RIGHT,
+      U_LEFT_TO_RIGHT, U_LEFT_TO_RIGHT, U_LEFT_TO_RIGHT, U_RIGHT_TO_LEFT,
+      U_RIGHT_TO_LEFT, U_ARABIC_NUMBER, U_RIGHT_TO_LEFT, U_RIGHT_TO_LEFT,
+      U_RIGHT_TO_LEFT, U_ARABIC_NUMBER, U_LEFT_TO_RIGHT, U_LEFT_TO_RIGHT,
+      U_LEFT_TO_RIGHT, U_LEFT_TO_RIGHT,
   };
   check(result.items.size() == std::size(expected),
         "weak bidi fixture provides one expected class per code point");
   if (result.items.size() == std::size(expected)) {
     for (std::size_t i = 0; i < std::size(expected); ++i) {
       check(result.items[i].weak_bidi_type == expected[i],
-            "weak bidi class matches W1-W7 fixture expectation");
+            "weak/neutral bidi class matches W1-W7 and N1-N2 expectation");
     }
   }
 
@@ -503,14 +503,14 @@ void weak_types_resolve_rules_one_through_seven() {
             &separator_result) == BidiExplicitWindowStatus::ok,
         "weak bidi pass resolves separators in an RTL strong context");
   constexpr std::int8_t separator_expected[] = {
-      U_RIGHT_TO_LEFT, U_WHITE_SPACE_NEUTRAL, U_EUROPEAN_NUMBER,
+      U_RIGHT_TO_LEFT, U_RIGHT_TO_LEFT, U_EUROPEAN_NUMBER,
       U_EUROPEAN_NUMBER, U_EUROPEAN_NUMBER};
   check(separator_result.items.size() == std::size(separator_expected),
         "separator fixture returns all code points");
   if (separator_result.items.size() == std::size(separator_expected))
     for (std::size_t i = 0; i < std::size(separator_expected); ++i)
       check(separator_result.items[i].weak_bidi_type == separator_expected[i],
-            "W4 resolves a separator between European numbers");
+            "W4 and N1 resolve the number separator and surrounding space");
 
   const std::string terminator_fixture = utf8(u"\u05d0 $5");
   BidiExplicitWindow terminator_result;
@@ -520,14 +520,14 @@ void weak_types_resolve_rules_one_through_seven() {
             &terminator_result) == BidiExplicitWindowStatus::ok,
         "weak bidi pass resolves European terminators in RTL context");
   constexpr std::int8_t terminator_expected[] = {
-      U_RIGHT_TO_LEFT, U_WHITE_SPACE_NEUTRAL, U_EUROPEAN_NUMBER,
+      U_RIGHT_TO_LEFT, U_RIGHT_TO_LEFT, U_EUROPEAN_NUMBER,
       U_EUROPEAN_NUMBER};
   check(terminator_result.items.size() == std::size(terminator_expected),
         "terminator fixture returns all code points");
   if (terminator_result.items.size() == std::size(terminator_expected))
     for (std::size_t i = 0; i < std::size(terminator_expected); ++i)
       check(terminator_result.items[i].weak_bidi_type == terminator_expected[i],
-            "W5 resolves terminators adjacent to European numbers");
+            "W5 and N1 resolve terminators and surrounding space");
 
   BidiExplicitWindow isolate;
   const std::string isolated = "\xe2\x81\xa7x\xe2\x81\xa9";
@@ -538,6 +538,97 @@ void weak_types_resolve_rules_one_through_seven() {
         "weak bidi pass rejects isolates pending isolating run sequences");
   check(isolate.items.empty(),
         "unsupported isolate result does not expose partial weak classes");
+
+  const std::string nested = utf8(u"A\u202bB\u202c");
+  BidiExplicitWindow nested_result;
+  check(resolve_bidi_weak_types_window(
+            nested, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            nested.size(), &nested_result) ==
+            BidiExplicitWindowStatus::unsupported_embedding_levels,
+        "partial weak/neutral analysis rejects nested level runs explicitly");
+}
+
+void neutral_rules_resolve_context_and_long_runs() {
+  const std::string ltr = utf8(u"A B");
+  BidiExplicitWindow ltr_result;
+  check(resolve_bidi_weak_types_window(
+            ltr, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            ltr.size(), &ltr_result) == BidiExplicitWindowStatus::ok,
+        "N1 resolves neutrals between matching L strong characters");
+  if (ltr_result.items.size() == 3)
+    check(ltr_result.items[1].weak_bidi_type == U_LEFT_TO_RIGHT,
+          "matching L context assigns L to the neutral sequence");
+  const auto ltr_levels = icu_resolved_levels(u"A B", 0);
+  check(ltr_levels.size() == ltr_result.items.size() &&
+            !ltr_levels.empty() && (ltr_levels[1] & 1U) == 0,
+        "N1 direction agrees with ICU for matching L context");
+
+  const std::string fallback = utf8(u"A \u05d0");
+  BidiExplicitWindow fallback_result;
+  check(resolve_bidi_weak_types_window(
+            fallback, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            fallback.size(), &fallback_result) == BidiExplicitWindowStatus::ok,
+        "N2 resolves neutrals between opposing strong directions");
+  if (fallback_result.items.size() == 3)
+    check(fallback_result.items[1].weak_bidi_type == U_LEFT_TO_RIGHT,
+          "conflicting strong context falls back to the L embedding level");
+  const auto fallback_levels = icu_resolved_levels(u"A \u05d0", 0);
+  check(fallback_levels.size() == fallback_result.items.size() &&
+            !fallback_levels.empty() && (fallback_levels[1] & 1U) == 0,
+        "N2 fallback direction agrees with ICU");
+
+  const std::string rtl_numbers = utf8(u"\u05d0 12");
+  BidiExplicitWindow rtl_numbers_result;
+  check(resolve_bidi_weak_types_window(
+            rtl_numbers, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            rtl_numbers.size(), &rtl_numbers_result) ==
+            BidiExplicitWindowStatus::ok,
+        "N1 treats European numbers as R strong context");
+  if (rtl_numbers_result.items.size() == 4)
+    check(rtl_numbers_result.items[1].weak_bidi_type == U_RIGHT_TO_LEFT,
+          "a neutral before EN follows the preceding R strong character");
+  const auto rtl_number_levels = icu_resolved_levels(u"\u05d0 12", 0);
+  check(rtl_number_levels.size() == rtl_numbers_result.items.size() &&
+            !rtl_number_levels.empty() && (rtl_number_levels[1] & 1U) != 0,
+        "N1 treats EN as R context as ICU does");
+
+  const std::string trailing = "A ";
+  BidiExplicitWindow trailing_result;
+  check(resolve_bidi_weak_types_window(
+            trailing, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL, 0,
+            trailing.size(), &trailing_result) == BidiExplicitWindowStatus::ok,
+        "N2 uses paragraph direction when the neutral sequence reaches EOS");
+  if (trailing_result.items.size() == 2)
+    check(trailing_result.items[1].weak_bidi_type == U_RIGHT_TO_LEFT,
+          "trailing neutral falls back to RTL paragraph direction");
+  const auto trailing_levels = icu_resolved_levels(u"A ", 1);
+  check(trailing_levels.size() == trailing_result.items.size() &&
+            trailing_levels.size() == 2 && (trailing_levels[1] & 1U) != 0,
+        "N2 end-of-paragraph direction agrees with ICU");
+
+  constexpr std::size_t stride =
+      plainroot::render::prototype::kBidiWeakCheckpointStrideBytes;
+  const std::string paragraph = "A" + std::string(stride * 4, ' ') + "B";
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &index) == BidiExplicitWindowStatus::ok,
+        "large neutral run builds bounded resolution checkpoints");
+  if (index.status != BidiExplicitWindowStatus::ok) return;
+  check(index.long_neutral_runs.size() == 1,
+        "index records a neutral run longer than one checkpoint stride");
+
+  constexpr std::size_t target = stride * 2 + 13;
+  BidiExplicitWindow replayed;
+  check(resolve_bidi_weak_types_window(index, paragraph, target, 1,
+                                       &replayed) ==
+            BidiExplicitWindowStatus::ok,
+        "long neutral run replay resolves a requested viewport item");
+  check(replayed.items.size() == 1 &&
+            replayed.items.front().weak_bidi_type == U_LEFT_TO_RIGHT,
+        "long neutral sequence replays its cached N1 direction");
+  check(replayed.source_bytes_scanned < 128,
+        "long neutral query does not scan to the run's far edge");
 }
 
 void weak_checkpoints_replay_long_terminator_runs_with_bounded_reads() {
@@ -610,11 +701,11 @@ void weak_checkpoints_replay_long_terminator_runs_with_bounded_reads() {
   if (neutral_reference.items.size() == 1 &&
       neutral_replayed.items.size() == 1) {
     check(neutral_reference.items.front().weak_bidi_type ==
-              U_OTHER_NEUTRAL,
-          "terminators without adjacent EN resolve to neutral");
+              U_RIGHT_TO_LEFT,
+          "W6-neutral terminators resolve to R through N1");
     check(neutral_replayed.items.front().weak_bidi_type ==
               neutral_reference.items.front().weak_bidi_type,
-          "checkpoint keeps the ET run's resolved class, not its suffix class");
+          "checkpoint preserves the ET run's cached neutral resolution");
   }
   check(neutral_replayed.source_bytes_scanned < 128,
         "neutral ET replay reads only from the nearby checkpoint");
@@ -710,6 +801,7 @@ int main() {
   checkpoints_preserve_open_override_state();
   large_source_retains_only_the_requested_window();
   weak_types_resolve_rules_one_through_seven();
+  neutral_rules_resolve_context_and_long_runs();
   weak_checkpoints_replay_long_terminator_runs_with_bounded_reads();
   weak_checkpoints_preserve_boundary_context();
   return failures == 0 ? 0 : 1;

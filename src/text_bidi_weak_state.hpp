@@ -21,11 +21,19 @@ struct BidiWeakPassState final {
   std::int8_t previous_w7_strong = 0;
   std::int8_t previous_w4_input_type = 0;
   std::int8_t previous_resolved_type = 0;
+  std::int8_t previous_n_strong_type = 0;
   std::uint32_t pending_separator_byte_offset = 0;
   std::uint32_t pending_separator_byte_end = 0;
+  std::uint8_t pending_separator_level = 0;
   std::int8_t pending_separator_type = 0;
   std::int8_t pending_separator_previous_type = 0;
   std::uint32_t pending_et_start_byte_offset = 0;
+  std::uint8_t pending_et_level = 0;
+  std::uint32_t pending_neutral_start_byte_offset = 0;
+  std::uint32_t pending_neutral_byte_end = 0;
+  std::uint8_t pending_neutral_level = 0;
+  std::int8_t pending_neutral_previous_strong = 0;
+  std::int8_t pending_neutral_resolved_type = 0;
   bool pending_separator = false;
   bool pending_separator_preceded_by_l = false;
   bool pending_et_run = false;
@@ -33,13 +41,20 @@ struct BidiWeakPassState final {
   bool pending_et_preceded_by_l = false;
   bool pending_et_resolution_known = false;
   std::int8_t pending_et_resolved_type = 0;
+  bool pending_neutral_run = false;
+  bool pending_neutral_resolution_known = false;
+  bool pending_et_n_applied = false;
 };
 
 struct BidiWeakStepResult final {
   ExplicitCodepointResult explicit_result{};
-  std::array<BidiWeakTypePatch, 3> patches{};
+  std::array<BidiWeakTypePatch, 8> patches{};
   std::uint8_t patch_count = 0;
   std::int8_t weak_input_type = 0;
+  bool neutral_run_resolved = false;
+  std::uint32_t neutral_run_start_byte_offset = 0;
+  std::uint32_t neutral_run_byte_end = 0;
+  std::int8_t neutral_run_resolved_type = 0;
 };
 
 BidiWeakPassState initial_bidi_weak_state(std::uint8_t paragraph_level);

@@ -140,7 +140,7 @@ void apply_patches(BidiExplicitWindow *result, const BidiWeakStepResult &step) {
         });
     while (item != result->items.end() &&
            item->source_byte_offset < patch.source_byte_end) {
-      item->weak_bidi_type = patch.type;
+      if (!item->removed_from_implicit) item->weak_bidi_type = patch.type;
       ++item;
     }
   }
@@ -156,6 +156,7 @@ BidiExplicitWindowStatus scan_window_from_state(
     std::uint32_t window_start, std::uint32_t window_end,
     bool stop_after_window, BidiWeakPassState state,
     const std::vector<BidiWeakTerminatorRun> *long_terminator_runs,
+    const std::vector<BidiWeakNeutralRun> *long_neutral_runs,
     BidiExplicitWindow *result) {
   if (scan_start > window_start || window_start >= window_end ||
       window_end > source.byte_length)
@@ -169,7 +170,9 @@ BidiExplicitWindowStatus scan_window_from_state(
     return BidiExplicitWindowStatus::invalid_request;
 
   bool pending_et_intersects_window = false;
+  bool pending_neutral_intersects_window = false;
   std::size_t long_terminator_run_index = 0;
+  std::size_t long_neutral_run_index = 0;
   if (long_terminator_runs != nullptr) {
     const auto run = std::lower_bound(
         long_terminator_runs->begin(), long_terminator_runs->end(), scan_start,
@@ -178,6 +181,15 @@ BidiExplicitWindowStatus scan_window_from_state(
         });
     long_terminator_run_index =
         static_cast<std::size_t>(run - long_terminator_runs->begin());
+  }
+  if (long_neutral_runs != nullptr) {
+    const auto run = std::lower_bound(
+        long_neutral_runs->begin(), long_neutral_runs->end(), scan_start,
+        [](const BidiWeakNeutralRun &candidate, std::uint32_t offset) {
+          return candidate.source_byte_start < offset;
+        });
+    long_neutral_run_index =
+        static_cast<std::size_t>(run - long_neutral_runs->begin());
   }
 
   BidiUtf8Scanner scanner(source);
@@ -211,6 +223,7 @@ BidiExplicitWindowStatus scan_window_from_state(
       const auto &long_run = (*long_terminator_runs)[long_terminator_run_index];
       state.pending_et_run = true;
       state.pending_et_start_byte_offset = long_run.source_byte_start;
+      state.pending_et_level = state.explicit_state.stack[0].level;
       state.pending_et_preceded_by_en =
           !state.pending_separator &&
           state.previous_resolved_type == U_EUROPEAN_NUMBER;
@@ -221,8 +234,23 @@ BidiExplicitWindowStatus scan_window_from_state(
       ++long_terminator_run_index;
     }
 
+    if (long_neutral_runs != nullptr &&
+        long_neutral_run_index < long_neutral_runs->size() &&
+        (*long_neutral_runs)[long_neutral_run_index].source_byte_start ==
+            source_start) {
+      const auto &long_run = (*long_neutral_runs)[long_neutral_run_index];
+      state.pending_neutral_run = true;
+      state.pending_neutral_resolution_known = true;
+      state.pending_neutral_start_byte_offset = long_run.source_byte_start;
+      state.pending_neutral_byte_end = long_run.source_byte_end;
+      state.pending_neutral_level = state.explicit_state.stack[0].level;
+      state.pending_neutral_resolved_type = long_run.resolved_type;
+      ++long_neutral_run_index;
+    }
+
     BidiWeakStepResult step;
     const bool had_pending_et = state.pending_et_run;
+    const bool had_pending_neutral = state.pending_neutral_run;
     status =
         process_bidi_weak_codepoint(static_cast<UChar32>(codepoint),
                                     source_start, source_end, &state, &step);
@@ -240,13 +268,21 @@ BidiExplicitWindowStatus scan_window_from_state(
     apply_patches(result, step);
     if (had_pending_et && !state.pending_et_run)
       pending_et_intersects_window = false;
+    if (state.pending_neutral_run &&
+        !state.pending_neutral_resolution_known &&
+        state.pending_neutral_start_byte_offset < window_end &&
+        state.pending_neutral_byte_end > window_start)
+      pending_neutral_intersects_window = true;
+    if (had_pending_neutral && !state.pending_neutral_run)
+      pending_neutral_intersects_window = false;
 
     const bool pending_separator_intersects_window =
         state.pending_separator &&
         state.pending_separator_byte_offset >= window_start &&
         state.pending_separator_byte_offset < window_end;
     if (stop_after_window && offset >= window_end &&
-        !pending_et_intersects_window && !pending_separator_intersects_window)
+        !pending_et_intersects_window && !pending_separator_intersects_window &&
+        !pending_neutral_intersects_window)
       break;
   }
 

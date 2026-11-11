@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include <unicode/ustring.h>
+#include <unicode/uchar.h>
 
 namespace {
 
@@ -249,11 +250,42 @@ void streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph() {
         "large streamed viewport performs bounded source reads");
 }
 
+void streamed_bidi_index_replays_long_neutral_runs() {
+  constexpr std::uint32_t stride =
+      plainroot::render::prototype::kBidiWeakCheckpointStrideBytes;
+  const std::string paragraph = "A" + std::string(stride * 4, ' ') + "B";
+  GeneratedSource storage{paragraph, 0, 503};
+  auto source = make_source(&storage,
+                           static_cast<std::uint32_t>(paragraph.size()),
+                           0x2801);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(
+            source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &index) == BidiExplicitWindowStatus::ok,
+        "file-backed index resolves a neutral run spanning checkpoints");
+  if (index.status != BidiExplicitWindowStatus::ok) return;
+  check(index.long_neutral_runs.size() == 1,
+        "file-backed index records the long neutral run direction");
+
+  constexpr std::uint32_t target = stride * 2 + 29;
+  BidiExplicitWindow output;
+  check(resolve_bidi_weak_types_window(index, source, target, 1, &output) ==
+            BidiExplicitWindowStatus::ok,
+        "file-backed checkpoint resolves an item inside a long neutral run");
+  check(output.items.size() == 1 &&
+            output.items.front().weak_bidi_type == U_LEFT_TO_RIGHT,
+        "file-backed replay returns the cached N1 direction");
+  check(output.source_bytes_scanned < 128,
+        "file-backed replay does not read through the rest of the neutral run");
+}
+
 } // namespace
 
 int main() {
   streamed_bidi_source_handles_boundaries_staleness_and_failures();
   streamed_bidi_source_matches_borrowed_memory_results();
   streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();
+  streamed_bidi_index_replays_long_neutral_runs();
   return failures == 0 ? 0 : 1;
 }

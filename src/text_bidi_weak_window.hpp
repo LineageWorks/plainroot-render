@@ -22,6 +22,12 @@ struct BidiWeakTerminatorRun final {
   std::int8_t resolved_type = 0;
 };
 
+struct BidiWeakNeutralRun final {
+  std::uint32_t source_byte_start = 0;
+  std::uint32_t source_byte_end = 0;
+  std::int8_t resolved_type = 0;
+};
+
 struct BidiWeakIndex final {
   BidiExplicitWindowStatus status = BidiExplicitWindowStatus::invalid_request;
   const char* borrowed_source = nullptr;
@@ -35,19 +41,19 @@ struct BidiWeakIndex final {
   std::size_t retained_capacity_bytes = 0;
   std::vector<BidiWeakCheckpoint> checkpoints;
   std::vector<BidiWeakTerminatorRun> long_terminator_runs;
+  std::vector<BidiWeakNeutralRun> long_neutral_runs;
 };
 
-/* Apply UAX #9 W1-W7 to one bounded output window. The paragraph is rescanned
- * from its start to keep memory proportional to the requested window. Isolates
- * are rejected until weak resolution follows isolating run sequences. */
+/* Apply the prototype's W1-W7 and N1-N2 passes to one bounded output window.
+ * Isolates and changed explicit levels are rejected; bracket pairing, implicit
+ * levels, visual ordering, and shaping remain outside this prototype. */
 BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
     std::size_t window_byte_offset, std::size_t window_byte_length,
     BidiExplicitWindow *result) noexcept;
 
-/* Build weak-rule checkpoints over an immutable borrowed paragraph. Each
- * checkpoint captures the explicit and W1-W7 state immediately before its
- * source byte offset. Isolates remain unsupported. */
+/* Build weak and neutral-rule checkpoints over an immutable borrowed
+ * paragraph. Isolates and changed explicit levels remain unsupported. */
 BidiExplicitWindowStatus build_bidi_weak_index(
     std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
     BidiWeakIndex *result) noexcept;

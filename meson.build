@@ -189,6 +189,7 @@ text_bidi_explicit_window_tests = executable(
   'src/text_bidi_explicit_state.cpp',
   'src/text_bidi_explicit_window.cpp',
   'src/text_bidi_weak_state.cpp',
+  'src/text_bidi_neutral_state.cpp',
   'src/text_bidi_weak_window.cpp',
   'tests/text_bidi_explicit_window_test.cpp',
   dependencies: declare_dependency(
@@ -204,6 +205,7 @@ text_bidi_source_tests = executable(
   'src/text_bidi_explicit_state.cpp',
   'src/text_bidi_source.cpp',
   'src/text_bidi_weak_state.cpp',
+  'src/text_bidi_neutral_state.cpp',
   'src/text_bidi_weak_window.cpp',
   'src/text_bidi_weak_source.cpp',
   'src/text_bidi_weak_source_scan.cpp',

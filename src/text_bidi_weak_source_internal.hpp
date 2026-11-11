@@ -21,6 +21,7 @@ BidiExplicitWindowStatus scan_window_from_state(
     std::uint32_t window_start, std::uint32_t window_end,
     bool stop_after_window, BidiWeakPassState state,
     const std::vector<BidiWeakTerminatorRun> *long_terminator_runs,
+    const std::vector<BidiWeakNeutralRun> *long_neutral_runs,
     BidiExplicitWindow *result);
 BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
                                             std::uint32_t direction,
