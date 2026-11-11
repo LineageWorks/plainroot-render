@@ -166,9 +166,11 @@ bool valid_run(const char* text, uint32_t length) {
   return true;
 }
 
-bool valid_shaping_context(const char *text, uint32_t length) {
-  if (text == nullptr || length == 0 ||
-      length > PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1)
+bool valid_shaping_context(
+    const char *text, uint32_t length,
+    uint32_t maximum_bytes =
+        PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1) {
+  if (text == nullptr || length == 0 || length > maximum_bytes)
     return false;
   for (uint32_t index = 0; index < length;) {
     const auto first = static_cast<unsigned char>(text[index++]);
@@ -396,8 +398,11 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
        (shaping_context_utf8_length != 0 ||
         shaping_context_item_offset != 0)) ||
       (shaping_context_utf8 != nullptr &&
-       (!valid_shaping_context(shaping_context_utf8,
-                               shaping_context_utf8_length) ||
+       (!valid_shaping_context(
+            shaping_context_utf8, shaping_context_utf8_length,
+            resolve_bidi_from_complete_context
+                ? PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1
+                : PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1) ||
         shaping_context_item_offset > shaping_context_utf8_length ||
         options->utf8_length > shaping_context_utf8_length -
                                    shaping_context_item_offset ||
@@ -867,7 +872,7 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v7(
       options->paragraph_utf8 == nullptr ||
       options->paragraph_utf8_length == 0 ||
       options->paragraph_utf8_length >
-          PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 ||
+          PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1 ||
       std::memchr(options->paragraph_utf8, '\n',
                   options->paragraph_utf8_length) != nullptr ||
       std::memchr(options->paragraph_utf8, '\r',

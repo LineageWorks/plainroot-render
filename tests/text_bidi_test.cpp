@@ -302,6 +302,64 @@ void check_complete_paragraph_slice(plainroot_render_text_context* context) {
   }
 }
 
+void check_large_complete_paragraph_slice(
+    plainroot_render_text_context* context) {
+  constexpr std::string_view alef = "\xd8\xa7";
+  std::string paragraph;
+  paragraph.reserve(220 * 1024);
+  for (size_t index = 0; index < 112'640; ++index)
+    paragraph.append(alef);
+  paragraph.append(" \xd8\xa8 12.3% \xd8\xaa");
+  constexpr std::string_view item = "12.";
+  const size_t item_offset = paragraph.find(item);
+  check(item_offset != std::string::npos,
+        "locates the item in the large complete paragraph");
+  if (item_offset == std::string::npos) return;
+
+  auto reference = create_layout(context, paragraph, PLAINROOT_RENDER_TEXT_RTL,
+                                 "ar");
+  auto slice = create_complete_context_layout(
+      context, paragraph, item, item_offset, PLAINROOT_RENDER_TEXT_RTL,
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO);
+  check(reference != nullptr && slice != nullptr,
+        "layouts a bounded slice with a complete paragraph over 160 KiB");
+  if (!reference || !slice) return;
+
+  const auto expected_all = get_glyphs(reference.get());
+  const auto actual = get_glyphs(slice.get());
+  std::vector<plainroot_render_text_glyph_v1> expected;
+  for (const auto& glyph : expected_all) {
+    if (glyph.cluster >= item_offset &&
+        glyph.cluster < item_offset + item.size())
+      expected.push_back(glyph);
+  }
+  check(actual.size() == expected.size(),
+        "large paragraph slice retains the same visible glyphs");
+  if (actual.size() != expected.size() || actual.empty()) return;
+
+  float expected_left = expected.front().x;
+  for (const auto& glyph : expected)
+    expected_left = std::min(expected_left, glyph.x);
+  for (size_t index = 0; index < actual.size(); ++index) {
+    check(actual[index].glyph_id == expected[index].glyph_id &&
+              actual[index].cluster ==
+                  expected[index].cluster - item_offset &&
+              std::abs(actual[index].advance_x -
+                       expected[index].advance_x) < 0.1F &&
+              std::abs(actual[index].x -
+                       (expected[index].x - expected_left)) < 0.1F,
+          "large paragraph window matches full-paragraph bidi glyph data");
+  }
+
+  std::string oversized(
+      PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1 + 1, 'a');
+  check(!create_complete_context_layout(
+             context, oversized, std::string_view(oversized).substr(0, 1), 0,
+             PLAINROOT_RENDER_TEXT_LTR,
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO),
+        "rejects complete paragraph context above its explicit byte bound");
+}
+
 }  // namespace
 
 int main() {
@@ -316,6 +374,7 @@ int main() {
 
   check_arabic_joining(context.get());
   check_complete_paragraph_slice(context.get());
+  check_large_complete_paragraph_slice(context.get());
   check_mixed_direction(context.get(), "مرحبا PlainrootDE 123", "ar",
                         "creates a mixed Arabic and Latin layout");
   check_mixed_direction(context.get(), "שלום PlainrootDE 123", "he",

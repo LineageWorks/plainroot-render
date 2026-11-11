@@ -180,6 +180,11 @@ typedef struct plainroot_render_text_layout_options_v5 {
 
 #define PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 (160u * 1024u)
 
+/* Complete paragraphs have their own larger bound because the renderer
+ * resolves bidi across the whole paragraph while retaining only the requested
+ * item. This does not change the V5/V6 partial-context limit above. */
+#define PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1 (256u * 1024u)
+
 /* V6 applies bounded HarfBuzz context to ordinary mixed-script layout. The
  * renderer resolves bidi and fallback runs for base.base.utf8; each run is
  * shaped with its matching range in shaping_context_utf8. The caller supplies
@@ -201,10 +206,12 @@ typedef enum plainroot_render_text_paragraph_direction_v1 {
   PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL = 2,
 } plainroot_render_text_paragraph_direction_v1;
 
-/* V7 uses a complete, bounded paragraph snapshot for bidi resolution and
- * HarfBuzz shaping context, while shaping and retaining only the item in base.
- * paragraph_utf8 must contain one complete paragraph without CR/LF line
- * breaks; item_offset identifies base.base.utf8 inside that paragraph. */
+/* V7 uses a complete paragraph snapshot (at most
+ * PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1 bytes) for bidi
+ * resolution and HarfBuzz shaping context, while shaping and retaining only
+ * the item in base. paragraph_utf8 must contain one complete paragraph
+ * without CR/LF line breaks; item_offset identifies base.base.utf8 inside
+ * that paragraph. */
 typedef struct plainroot_render_text_layout_options_v7 {
   uint32_t struct_size;
   plainroot_render_text_layout_options_v2 base;
