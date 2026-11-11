@@ -1,0 +1,317 @@
+#include <plainroot/render/text_bidi_source_prototype.h>
+
+#include "text_bidi_source.hpp"
+#include "text_bidi_weak_window.hpp"
+
+#include <algorithm>
+#include <climits>
+#include <cstdint>
+#include <memory>
+#include <new>
+
+#include <unicode/uchar.h>
+
+struct plainroot_render_text_bidi_source_analysis_v1 {
+  plainroot_render_text_bidi_source_v1 source{};
+  plainroot::render::prototype::detail::BidiParagraphSource paragraph{};
+  plainroot::render::prototype::BidiWeakIndex index{};
+  plainroot_render_text_bidi_source_status_v1 status =
+      PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST;
+  plainroot_render_text_bidi_source_n0_status_v1 n0_status =
+      PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE;
+};
+
+struct plainroot_render_text_bidi_source_window_v1 {
+  plainroot::render::prototype::BidiExplicitWindow window{};
+  plainroot_render_text_bidi_source_n0_status_v1 n0_status =
+      PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE;
+  std::uint64_t byte_offset = 0;
+  std::uint64_t byte_length = 0;
+  std::uint32_t status_override = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK;
+};
+
+namespace {
+using plainroot::render::prototype::BidiExplicitWindowStatus;
+using plainroot::render::prototype::BidiWeakN0IndexStatus;
+
+plainroot_render_text_bidi_source_status_v1
+map_status(BidiExplicitWindowStatus status) noexcept {
+  using enum BidiExplicitWindowStatus;
+  switch (status) {
+  case ok:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK;
+  case invalid_request:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST;
+  case invalid_utf8:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_UTF8;
+  case paragraph_separator:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PARAGRAPH_SEPARATOR;
+  case unsupported_fsi:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_FSI;
+  case unsupported_isolates:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_ISOLATES;
+  case unsupported_embedding_levels:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_EMBEDDING_LEVELS;
+  case resource_limit:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_RESOURCE_LIMIT;
+  case source_read_failed:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_FAILED;
+  case cancelled:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED;
+  case source_changed:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CHANGED;
+  case stale_source:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_STALE;
+  }
+  return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST;
+}
+
+plainroot_render_text_bidi_source_n0_status_v1
+map_n0_status(BidiWeakN0IndexStatus status) noexcept {
+  switch (status) {
+  case BidiWeakN0IndexStatus::complete:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE;
+  case BidiWeakN0IndexStatus::pair_limit_reached:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_PAIR_LIMIT_REACHED;
+  case BidiWeakN0IndexStatus::bracket_stack_limit_reached:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_BRACKET_STACK_LIMIT_REACHED;
+  }
+  return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE;
+}
+
+plainroot::render::prototype::detail::BidiSourceReadStatus
+read_bridge(void *user_data, std::uint32_t byte_offset, char *destination,
+            std::size_t requested_bytes, std::size_t *bytes_read) {
+  auto *analysis =
+      static_cast<plainroot_render_text_bidi_source_analysis_v1 *>(user_data);
+  if (analysis == nullptr || analysis->source.read_at == nullptr ||
+      bytes_read == nullptr)
+    return plainroot::render::prototype::detail::BidiSourceReadStatus::io_error;
+  *bytes_read = 0;
+  const auto status = analysis->source.read_at(
+      analysis->source.user_data, analysis->source.identity,
+      analysis->source.revision, byte_offset, destination, requested_bytes,
+      bytes_read);
+  switch (status) {
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_OK:
+    return plainroot::render::prototype::detail::BidiSourceReadStatus::ok;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CANCELLED:
+    return plainroot::render::prototype::detail::BidiSourceReadStatus::
+        cancelled;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CHANGED:
+    return plainroot::render::prototype::detail::BidiSourceReadStatus::
+        source_changed;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR:
+  default:
+    return plainroot::render::prototype::detail::BidiSourceReadStatus::io_error;
+  }
+}
+
+std::uint32_t map_bidi_class(std::int8_t raw) noexcept {
+  switch (static_cast<UCharDirection>(raw)) {
+  case U_LEFT_TO_RIGHT:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_L;
+  case U_RIGHT_TO_LEFT:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_R;
+  case U_RIGHT_TO_LEFT_ARABIC:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_AL;
+  case U_EUROPEAN_NUMBER:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_EN;
+  case U_EUROPEAN_NUMBER_SEPARATOR:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_ES;
+  case U_EUROPEAN_NUMBER_TERMINATOR:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_ET;
+  case U_ARABIC_NUMBER:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_AN;
+  case U_COMMON_NUMBER_SEPARATOR:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_CS;
+  case U_BLOCK_SEPARATOR:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_B;
+  case U_SEGMENT_SEPARATOR:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_S;
+  case U_WHITE_SPACE_NEUTRAL:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_WS;
+  case U_OTHER_NEUTRAL:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_ON;
+  case U_DIR_NON_SPACING_MARK:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_NSM;
+  case U_BOUNDARY_NEUTRAL:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_BN;
+  case U_LEFT_TO_RIGHT_EMBEDDING:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_LRE;
+  case U_LEFT_TO_RIGHT_OVERRIDE:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_LRO;
+  case U_RIGHT_TO_LEFT_EMBEDDING:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_RLE;
+  case U_RIGHT_TO_LEFT_OVERRIDE:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_RLO;
+  case U_POP_DIRECTIONAL_FORMAT:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_PDF;
+  case U_LEFT_TO_RIGHT_ISOLATE:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_LRI;
+  case U_RIGHT_TO_LEFT_ISOLATE:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_RLI;
+  case U_FIRST_STRONG_ISOLATE:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_FSI;
+  case U_POP_DIRECTIONAL_ISOLATE:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_PDI;
+  default:
+    return PLAINROOT_RENDER_TEXT_BIDI_CLASS_UNKNOWN;
+  }
+  return PLAINROOT_RENDER_TEXT_BIDI_CLASS_UNKNOWN;
+}
+
+} // namespace
+
+extern "C" {
+
+plainroot_render_text_bidi_source_analysis_v1 *
+plainroot_render_text_bidi_source_analysis_create_v1(
+    const plainroot_render_text_bidi_source_options_v1 *options) {
+  try {
+    auto analysis =
+        std::make_unique<plainroot_render_text_bidi_source_analysis_v1>();
+    if (options == nullptr || options->struct_size != sizeof(*options) ||
+        options->source.struct_size != sizeof(options->source) ||
+        options->reserved != 0 || options->source.read_at == nullptr ||
+        options->source.identity == 0 || options->source.revision == 0 ||
+        options->source.byte_length == 0) {
+      return analysis.release();
+    }
+    analysis->source = options->source;
+    if (options->source.byte_length > static_cast<std::uint64_t>(INT32_MAX)) {
+      analysis->status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_SIZE;
+      return analysis.release();
+    }
+    analysis->paragraph = {
+        analysis.get(), read_bridge,
+        static_cast<std::uint32_t>(options->source.byte_length),
+        options->source.identity, options->source.revision};
+    analysis->status =
+        map_status(plainroot::render::prototype::build_bidi_weak_index(
+            analysis->paragraph, options->paragraph_direction,
+            &analysis->index));
+    if (analysis->status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK)
+      analysis->n0_status = map_n0_status(analysis->index.n0_index_status);
+    return analysis.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void plainroot_render_text_bidi_source_analysis_destroy_v1(
+    plainroot_render_text_bidi_source_analysis_v1 *analysis) {
+  delete analysis;
+}
+
+int plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    plainroot_render_text_bidi_source_metrics_v1 *metrics) {
+  if (analysis == nullptr || metrics == nullptr ||
+      metrics->struct_size != sizeof(*metrics))
+    return 0;
+  metrics->status = analysis->status;
+  metrics->n0_status = analysis->n0_status;
+  metrics->paragraph_level = analysis->index.paragraph_level;
+  metrics->source_identity = analysis->source.identity;
+  metrics->source_revision = analysis->source.revision;
+  metrics->source_byte_length = analysis->source.byte_length;
+  metrics->source_bytes_scanned = analysis->index.source_bytes_scanned;
+  metrics->source_bytes_read = analysis->index.source_bytes_read;
+  metrics->retained_index_capacity_bytes =
+      analysis->index.retained_capacity_bytes;
+  return 1;
+}
+
+plainroot_render_text_bidi_source_window_v1 *
+plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    std::uint64_t expected_identity, std::uint64_t expected_revision,
+    std::uint64_t byte_offset, std::uint64_t byte_length) {
+  try {
+    auto window =
+        std::make_unique<plainroot_render_text_bidi_source_window_v1>();
+    if (analysis == nullptr)
+      return window.release();
+    window->n0_status = analysis->n0_status;
+    window->byte_offset = byte_offset;
+    window->byte_length = byte_length;
+    if (analysis->status != PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK) {
+      window->status_override = analysis->status;
+      return window.release();
+    }
+    if (expected_identity != analysis->source.identity ||
+        expected_revision != analysis->source.revision) {
+      window->window.status = BidiExplicitWindowStatus::stale_source;
+      return window.release();
+    }
+    if (byte_length == 0 ||
+        byte_length > PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_MAX_BYTES_V1) {
+      window->status_override =
+          PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_TOO_LARGE;
+      return window.release();
+    }
+    if (byte_offset > analysis->source.byte_length ||
+        byte_length > analysis->source.byte_length - byte_offset) {
+      window->window.status = BidiExplicitWindowStatus::invalid_request;
+      return window.release();
+    }
+    window->window.status =
+        plainroot::render::prototype::resolve_bidi_weak_types_window(
+            analysis->index, analysis->paragraph,
+            static_cast<std::uint32_t>(byte_offset),
+            static_cast<std::uint32_t>(byte_length), &window->window);
+    return window.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void plainroot_render_text_bidi_source_window_destroy_v1(
+    plainroot_render_text_bidi_source_window_v1 *window) {
+  delete window;
+}
+
+int plainroot_render_text_bidi_source_window_get_metrics_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window,
+    plainroot_render_text_bidi_source_window_metrics_v1 *metrics) {
+  if (window == nullptr || metrics == nullptr ||
+      metrics->struct_size != sizeof(*metrics))
+    return 0;
+  metrics->status =
+      window->status_override == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK
+          ? static_cast<std::uint32_t>(map_status(window->window.status))
+          : window->status_override;
+  metrics->n0_status = window->n0_status;
+  metrics->paragraph_level = window->window.paragraph_level;
+  metrics->source_byte_offset = window->byte_offset;
+  metrics->source_byte_length = window->byte_length;
+  metrics->source_bytes_scanned = window->window.source_bytes_scanned;
+  metrics->source_bytes_read = window->window.source_bytes_read;
+  metrics->retained_window_capacity_bytes =
+      window->window.retained_capacity_bytes;
+  metrics->item_count = window->window.items.size();
+  return 1;
+}
+
+int plainroot_render_text_bidi_source_window_get_item_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window, size_t index,
+    plainroot_render_text_bidi_source_item_v1 *item) {
+  if (window == nullptr || item == nullptr ||
+      item->struct_size != sizeof(*item) ||
+      index >= window->window.items.size())
+    return 0;
+  const auto &source = window->window.items[index];
+  item->codepoint = source.codepoint;
+  item->source_byte_offset = source.source_byte_offset;
+  item->original_class = map_bidi_class(source.original_bidi_type);
+  item->explicit_class = map_bidi_class(source.explicit_bidi_type);
+  item->weak_class = map_bidi_class(source.weak_bidi_type);
+  item->weak_resolved_class = map_bidi_class(source.weak_resolved_bidi_type);
+  item->explicit_level = source.explicit_level;
+  item->resolved_level = source.resolved_level;
+  item->removed_from_implicit = source.removed_from_implicit ? 1u : 0u;
+  return 1;
+}
+
+} // extern "C"

@@ -1,6 +1,6 @@
 project(
   'plainroot-render',
-  'cpp',
+  'cpp', 'c',
   version: '0.16.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
@@ -42,6 +42,19 @@ render_library = library(
   'src/text_window_progressive_runs.cpp',
   'src/text_window_visual_analysis.cpp',
   'src/text_window_visual_prototype.cpp',
+  'src/text_bidi_explicit_state.cpp',
+  'src/text_bidi_source.cpp',
+  'src/text_bidi_implicit_levels.cpp',
+  'src/text_bidi_weak_state.cpp',
+  'src/text_bidi_neutral_state.cpp',
+  'src/text_bidi_n0.cpp',
+  'src/text_bidi_n0_source_index.cpp',
+  'src/text_bidi_n0_source_query.cpp',
+  'src/text_bidi_weak_window.cpp',
+  'src/text_bidi_weak_source.cpp',
+  'src/text_bidi_weak_source_scan.cpp',
+  'src/text_bidi_weak_source_index.cpp',
+  'src/text_bidi_source_api.cpp',
   dependencies: [harfbuzz_dep, fribidi_dep, icu_dep, icu_uc_dep],
   include_directories: include_directories('include', 'src'),
   cpp_args: ['-DPLAINROOT_RENDER_BUILD', '-fvisibility-inlines-hidden'],
@@ -55,6 +68,7 @@ install_headers('include/plainroot/render/render.h',
   'include/plainroot/render/commands.hpp',
   'include/plainroot/render/canvas.hpp',
   'include/plainroot/render/text.h',
+  'include/plainroot/render/text_bidi_source_prototype.h',
   subdir: 'plainroot/render')
 
 pkg = import('pkgconfig')
@@ -247,6 +261,17 @@ text_bidi_source_tests = executable(
   ),
 )
 test('file-backed bounded bidi analysis source', text_bidi_source_tests,
+     timeout: 120)
+
+text_bidi_source_api_tests = executable(
+  'plainroot-render-text-bidi-source-api-tests',
+  'tests/text_bidi_source_api_test.c',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('C ABI for bounded file-backed bidi analysis', text_bidi_source_api_tests,
      timeout: 120)
 
 if get_option('build_text_benchmark')

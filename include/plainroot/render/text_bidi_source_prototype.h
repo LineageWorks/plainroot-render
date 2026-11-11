@@ -1,0 +1,181 @@
+#ifndef PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PROTOTYPE_H
+#define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PROTOTYPE_H
+
+#include <plainroot/render/text.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PROTOTYPE_ABI_VERSION 1u
+#define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_MAX_BYTES_V1 (64u * 1024u)
+
+typedef struct plainroot_render_text_bidi_source_analysis_v1
+    plainroot_render_text_bidi_source_analysis_v1;
+typedef struct plainroot_render_text_bidi_source_window_v1
+    plainroot_render_text_bidi_source_window_v1;
+
+typedef enum plainroot_render_text_bidi_source_status_v1 {
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST = 0,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK = 1,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_UTF8 = 2,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PARAGRAPH_SEPARATOR = 3,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_FSI = 4,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_ISOLATES = 5,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_EMBEDDING_LEVELS = 6,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_RESOURCE_LIMIT = 7,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_FAILED = 8,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED = 9,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CHANGED = 10,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_STALE = 11,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_SIZE = 12,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_TOO_LARGE = 13,
+} plainroot_render_text_bidi_source_status_v1;
+
+typedef enum plainroot_render_text_bidi_source_read_status_v1 {
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_OK = 0,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CANCELLED = 1,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CHANGED = 2,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR = 3,
+} plainroot_render_text_bidi_source_read_status_v1;
+
+typedef enum plainroot_render_text_bidi_source_n0_status_v1 {
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE = 0,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE = 1,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_PAIR_LIMIT_REACHED = 2,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_BRACKET_STACK_LIMIT_REACHED = 3,
+} plainroot_render_text_bidi_source_n0_status_v1;
+
+/* Stable Plainroot bidi classes. They do not expose ICU or FriBidi enums. */
+typedef enum plainroot_render_text_bidi_class_v1 {
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_UNKNOWN = 0,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_L = 1,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_R = 2,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_AL = 3,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_EN = 4,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_ES = 5,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_ET = 6,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_AN = 7,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_CS = 8,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_B = 9,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_S = 10,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_WS = 11,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_ON = 12,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_NSM = 13,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_BN = 14,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_LRE = 15,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_LRO = 16,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_RLE = 17,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_RLO = 18,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_PDF = 19,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_LRI = 20,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_RLI = 21,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_FSI = 22,
+  PLAINROOT_RENDER_TEXT_BIDI_CLASS_PDI = 23,
+} plainroot_render_text_bidi_class_v1;
+
+/* Return OK with a possibly short read; the renderer retries until the
+ * requested range is complete. identity and revision identify the immutable
+ * byte sequence expected by the caller. Set bytes_read to zero before any
+ * early return. The callback must not throw or reenter this API. user_data
+ * must remain alive until analysis destruction. */
+typedef uint32_t (*plainroot_render_text_bidi_source_read_at_fn_v1)(
+    void *user_data, uint64_t identity, uint64_t revision,
+    uint64_t byte_offset, char *destination, size_t requested_bytes,
+    size_t *bytes_read);
+
+typedef struct plainroot_render_text_bidi_source_v1 {
+  uint32_t struct_size;
+  void *user_data;
+  plainroot_render_text_bidi_source_read_at_fn_v1 read_at;
+  uint64_t byte_length;
+  uint64_t identity;
+  uint64_t revision;
+} plainroot_render_text_bidi_source_v1;
+
+typedef struct plainroot_render_text_bidi_source_options_v1 {
+  uint32_t struct_size;
+  plainroot_render_text_bidi_source_v1 source;
+  /* One of plainroot_render_text_paragraph_direction_v1 from text.h. */
+  uint32_t paragraph_direction;
+  uint32_t reserved;
+} plainroot_render_text_bidi_source_options_v1;
+
+typedef struct plainroot_render_text_bidi_source_metrics_v1 {
+  uint32_t struct_size;
+  uint32_t status;
+  uint32_t n0_status;
+  uint32_t paragraph_level;
+  uint64_t source_identity;
+  uint64_t source_revision;
+  uint64_t source_byte_length;
+  uint64_t source_bytes_scanned;
+  uint64_t source_bytes_read;
+  uint64_t retained_index_capacity_bytes;
+} plainroot_render_text_bidi_source_metrics_v1;
+
+typedef struct plainroot_render_text_bidi_source_window_metrics_v1 {
+  uint32_t struct_size;
+  uint32_t status;
+  uint32_t n0_status;
+  uint32_t paragraph_level;
+  uint64_t source_byte_offset;
+  uint64_t source_byte_length;
+  uint64_t source_bytes_scanned;
+  uint64_t source_bytes_read;
+  uint64_t retained_window_capacity_bytes;
+  size_t item_count;
+} plainroot_render_text_bidi_source_window_metrics_v1;
+
+typedef struct plainroot_render_text_bidi_source_item_v1 {
+  uint32_t struct_size;
+  uint32_t codepoint;
+  uint64_t source_byte_offset;
+  uint32_t original_class;
+  uint32_t explicit_class;
+  uint32_t weak_class;
+  uint32_t weak_resolved_class;
+  uint32_t explicit_level;
+  uint32_t resolved_level;
+  uint32_t removed_from_implicit;
+} plainroot_render_text_bidi_source_item_v1;
+
+/* This API is an opt-in prototype. identity and revision must be nonzero.
+ * Analysis creation builds the complete index synchronously; call it and
+ * resolve windows from a worker when the source may be large. It currently
+ * rejects isolates and paragraphs that change embedding levels. A successful
+ * window includes the implemented explicit, weak, neutral, and implicit
+ * passes. Callers must inspect n0_status because paired-bracket processing
+ * can be skipped when its
+ * bounded index reaches a limit. It does not shape text or define visual
+ * ordering. Keep source bytes immutable and source callbacks serialized for
+ * the lifetime of an analysis. The current implementation accepts paragraphs
+ * up to INT32_MAX bytes and retains only a bounded window plus sparse index.
+ * Capacity metrics exclude allocator metadata and callback-owned storage. */
+PLAINROOT_RENDER_API plainroot_render_text_bidi_source_analysis_v1 *
+plainroot_render_text_bidi_source_analysis_create_v1(
+    const plainroot_render_text_bidi_source_options_v1 *options);
+PLAINROOT_RENDER_API void plainroot_render_text_bidi_source_analysis_destroy_v1(
+    plainroot_render_text_bidi_source_analysis_v1 *analysis);
+PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    plainroot_render_text_bidi_source_metrics_v1 *metrics);
+PLAINROOT_RENDER_API plainroot_render_text_bidi_source_window_v1 *
+plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    uint64_t expected_identity, uint64_t expected_revision,
+    uint64_t byte_offset, uint64_t byte_length);
+PLAINROOT_RENDER_API void plainroot_render_text_bidi_source_window_destroy_v1(
+    plainroot_render_text_bidi_source_window_v1 *window);
+PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_window_get_metrics_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window,
+    plainroot_render_text_bidi_source_window_metrics_v1 *metrics);
+PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_window_get_item_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window, size_t index,
+    plainroot_render_text_bidi_source_item_v1 *item);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

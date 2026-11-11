@@ -1,0 +1,252 @@
+#include <plainroot/render/text_bidi_source_prototype.h>
+
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct test_source {
+  const char *bytes;
+  size_t length;
+  size_t max_read;
+  uint64_t identity;
+  uint64_t revision;
+  int changed;
+  int cancelled;
+  int generated_ascii;
+} test_source;
+
+static int failures;
+
+static void check(int condition, const char *message) {
+  if (condition)
+    return;
+  fprintf(stderr, "FAIL: %s\n", message);
+  ++failures;
+}
+
+static uint32_t read_at(void *user_data, uint64_t identity, uint64_t revision,
+                        uint64_t byte_offset, char *destination,
+                        size_t requested_bytes, size_t *bytes_read) {
+  test_source *source = (test_source *)user_data;
+  size_t amount;
+  if (bytes_read == NULL || destination == NULL || source == NULL)
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR;
+  *bytes_read = 0;
+  if (source->cancelled)
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CANCELLED;
+  if (source->changed || identity != source->identity ||
+      revision != source->revision)
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CHANGED;
+  if (byte_offset > source->length)
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR;
+  amount = source->length - (size_t)byte_offset;
+  if (amount > requested_bytes)
+    amount = requested_bytes;
+  if (amount > source->max_read)
+    amount = source->max_read;
+  if (amount == 0)
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR;
+  if (source->generated_ascii)
+    memset(destination, 'a', amount);
+  else
+    memcpy(destination, source->bytes + byte_offset, amount);
+  *bytes_read = amount;
+  return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_OK;
+}
+
+static plainroot_render_text_bidi_source_options_v1
+make_options(test_source *storage) {
+  plainroot_render_text_bidi_source_options_v1 options = {0};
+  options.struct_size = sizeof(options);
+  options.source.struct_size = sizeof(options.source);
+  options.source.user_data = storage;
+  options.source.read_at = read_at;
+  options.source.byte_length = storage->length;
+  options.source.identity = storage->identity;
+  options.source.revision = storage->revision;
+  options.paragraph_direction = PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO;
+  return options;
+}
+
+static plainroot_render_text_bidi_source_metrics_v1
+get_metrics(const plainroot_render_text_bidi_source_analysis_v1 *analysis) {
+  plainroot_render_text_bidi_source_metrics_v1 metrics = {0};
+  metrics.struct_size = sizeof(metrics);
+  check(plainroot_render_text_bidi_source_analysis_get_metrics_v1(analysis,
+                                                                  &metrics),
+        "read source-analysis metrics");
+  return metrics;
+}
+
+static plainroot_render_text_bidi_source_window_metrics_v1
+get_window_metrics(const plainroot_render_text_bidi_source_window_v1 *window) {
+  plainroot_render_text_bidi_source_window_metrics_v1 metrics = {0};
+  metrics.struct_size = sizeof(metrics);
+  check(
+      plainroot_render_text_bidi_source_window_get_metrics_v1(window, &metrics),
+      "read source-window metrics");
+  return metrics;
+}
+
+int main(void) {
+  static const char text[] = "abc \xd8\xa7 123 ()";
+  test_source storage = {text, sizeof(text) - 1, 3, 41, 7, 0, 0, 0};
+  plainroot_render_text_bidi_source_options_v1 options = make_options(&storage);
+  plainroot_render_text_bidi_source_analysis_v1 *analysis =
+      plainroot_render_text_bidi_source_analysis_create_v1(&options);
+  if (analysis == NULL) {
+    fprintf(stderr, "FAIL: create source-backed analysis\n");
+    return 1;
+  }
+  const plainroot_render_text_bidi_source_metrics_v1 metrics =
+      get_metrics(analysis);
+  check(metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+        "valid paragraph is indexed");
+  check(metrics.n0_status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE,
+        "small paragraph has complete paired-bracket metadata");
+  check(metrics.source_bytes_scanned >= sizeof(text) - 1,
+        "index reports its source scan work");
+  check(metrics.source_bytes_read >= sizeof(text) - 1,
+        "short reads are retried and reported");
+  check(metrics.retained_index_capacity_bytes != 0,
+        "analysis reports retained index storage");
+
+  plainroot_render_text_bidi_source_window_v1 *window =
+      plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+          analysis, storage.identity, storage.revision, 0, sizeof(text) - 1);
+  check(window != NULL, "allocate bounded source window");
+  if (window != NULL) {
+    const plainroot_render_text_bidi_source_window_metrics_v1 window_metrics =
+        get_window_metrics(window);
+    check(window_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+          "resolve a bounded window");
+    check(window_metrics.item_count == 12,
+          "window returns all paragraph codepoints");
+    check(window_metrics.source_byte_offset == 0 &&
+              window_metrics.source_byte_length == sizeof(text) - 1,
+          "window metrics preserve requested byte coordinates");
+
+    int found_arabic = 0;
+    for (size_t i = 0; i < window_metrics.item_count; ++i) {
+      plainroot_render_text_bidi_source_item_v1 item = {0};
+      item.struct_size = sizeof(item);
+      check(plainroot_render_text_bidi_source_window_get_item_v1(window, i,
+                                                                 &item),
+            "read resolved source item");
+      if (item.codepoint == 0x0627) {
+        found_arabic = 1;
+        check(item.original_class == PLAINROOT_RENDER_TEXT_BIDI_CLASS_AL,
+              "public bidi class does not expose ICU enum values");
+        check(item.explicit_level == 0 && item.resolved_level == 1,
+              "window reports the resolved RTL level");
+        check(item.source_byte_offset == 4,
+              "item reports paragraph-relative byte offset");
+      }
+    }
+    check(found_arabic, "window includes its Arabic source item");
+    plainroot_render_text_bidi_source_window_destroy_v1(window);
+  }
+
+  window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+      analysis, storage.identity, storage.revision + 1, 0, 4);
+  check(window != NULL, "allocate stale-source result");
+  if (window != NULL) {
+    const plainroot_render_text_bidi_source_window_metrics_v1 stale =
+        get_window_metrics(window);
+    check(stale.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_STALE,
+          "query rejects a mismatched document revision");
+    plainroot_render_text_bidi_source_window_destroy_v1(window);
+  }
+
+  window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+      analysis, storage.identity, storage.revision, 0,
+      PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_MAX_BYTES_V1 + 1u);
+  check(window != NULL, "allocate oversized-window result");
+  if (window != NULL) {
+    const plainroot_render_text_bidi_source_window_metrics_v1 oversized =
+        get_window_metrics(window);
+    check(oversized.status ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_TOO_LARGE,
+          "window size is bounded before source reads");
+    plainroot_render_text_bidi_source_window_destroy_v1(window);
+  }
+
+  storage.changed = 1;
+  window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+      analysis, storage.identity, storage.revision, 0, 4);
+  check(window != NULL, "allocate source-change result");
+  if (window != NULL) {
+    const plainroot_render_text_bidi_source_window_metrics_v1 changed =
+        get_window_metrics(window);
+    check(changed.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CHANGED,
+          "source callback changes are reported distinctly");
+    plainroot_render_text_bidi_source_window_destroy_v1(window);
+  }
+  storage.changed = 0;
+  plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+
+  storage.cancelled = 1;
+  options = make_options(&storage);
+  analysis = plainroot_render_text_bidi_source_analysis_create_v1(&options);
+  check(analysis != NULL, "allocate cancelled-analysis result");
+  if (analysis != NULL) {
+    const plainroot_render_text_bidi_source_metrics_v1 cancelled =
+        get_metrics(analysis);
+    check(cancelled.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED,
+          "source callback cancellation stops index creation");
+    check(cancelled.n0_status ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE,
+          "failed analysis does not report paired-bracket completeness");
+    window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+        analysis, storage.identity, storage.revision, 0, 4);
+    check(window != NULL, "allocate cancelled-window result");
+    if (window != NULL) {
+      const plainroot_render_text_bidi_source_window_metrics_v1
+          cancelled_window = get_window_metrics(window);
+      check(cancelled_window.status ==
+                PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED,
+            "window query preserves analysis failure status");
+      plainroot_render_text_bidi_source_window_destroy_v1(window);
+    }
+    plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+
+  test_source generated = {NULL, 1024 * 1024, 64 * 1024, 53, 2, 0, 0, 1};
+  options = make_options(&generated);
+  analysis = plainroot_render_text_bidi_source_analysis_create_v1(&options);
+  check(analysis != NULL, "allocate 1 MiB generated-source analysis");
+  if (analysis != NULL) {
+    const plainroot_render_text_bidi_source_metrics_v1 large_metrics =
+        get_metrics(analysis);
+    check(large_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+          "index a 1 MiB source-backed paragraph");
+    check(large_metrics.source_bytes_scanned >= generated.length,
+          "large-source scan reports its work");
+    check(large_metrics.retained_index_capacity_bytes < generated.length / 4,
+          "large-source analysis retains a sparse index, not paragraph bytes");
+    plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+
+  storage.cancelled = 0;
+  options = make_options(&storage);
+  options.source.byte_length = (uint64_t)INT32_MAX + 1u;
+  analysis = plainroot_render_text_bidi_source_analysis_create_v1(&options);
+  check(analysis != NULL, "allocate unsupported-size result");
+  if (analysis != NULL) {
+    const plainroot_render_text_bidi_source_metrics_v1 too_large =
+        get_metrics(analysis);
+    check(too_large.status ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_SIZE,
+          "unsupported paragraph size is reported without reading source");
+    check(too_large.n0_status ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE,
+          "unsupported size does not report paired-bracket completeness");
+    plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+
+  if (failures != 0)
+    return 1;
+  puts("C ABI source-backed bidi analysis checks passed");
+  return 0;
+}

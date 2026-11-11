@@ -25,9 +25,9 @@ meson install -C builddir
 ```
 
 Installation provides `libplainroot-render.so`, the public headers under
-`include/plainroot/render/` (`render.h`, `commands.hpp`, and `text.h`), and the
-`plainroot-render` pkg-config module. Consumers can find the dependency with
-Meson:
+`include/plainroot/render/` (`render.h`, `commands.hpp`, `text.h`, and the
+opt-in `text_bidi_source_prototype.h`), and the `plainroot-render` pkg-config
+module. Consumers can find the dependency with Meson:
 
 ```meson
 render_dep = dependency('plainroot-render', version: '>= 0.6.0')
@@ -44,6 +44,25 @@ The exported ABI is identified by `PLAINROOT_RENDER_ABI_VERSION`. Public
 functions and command structures use the `_v1` suffix where their layout is
 part of the ABI. The library uses a shared object ABI version and explicit
 symbol visibility.
+
+## Source-backed bidi analysis prototype
+
+`text_bidi_source_prototype.h` provides a C callback contract for indexing an
+immutable paragraph through bounded reads and resolving bounded byte windows
+without retaining a copy of the paragraph. The caller supplies a source
+identity and revision, can cancel through the read callback, and receives
+resolved levels, Plainroot-defined bidi classes, scan/read counts, and retained
+index/window capacity. Index creation is synchronous and should run on a
+worker for large paragraphs. The callback data must outlive the analysis
+handle.
+
+This is an opt-in prototype, not the stable renderer text-layout contract. It
+currently rejects bidi isolates and paragraphs with changed embedding levels;
+paired-bracket resolution reports when its bounded metadata was incomplete.
+The API returns bidi analysis metadata only: it does not perform shaping or
+visual run ordering and is not yet connected to `plainroot-ui` or the editor's
+oversized-line viewport. Do not remove the editor's 64 MiB production limit on
+the basis of this API.
 
 The additive `plainroot_render_command_v2` list supports image draws using a
 renderer-owned `plainroot_render_image_id` and normalized source UVs, plus text
