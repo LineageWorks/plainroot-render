@@ -1,7 +1,7 @@
 project(
   'plainroot-render',
   'cpp',
-  version: '0.14.0',
+  version: '0.15.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -30,6 +30,7 @@ render_library = library(
   'src/text_visual_window_api.cpp',
   'src/text_visual_paragraph_api.cpp',
   'src/text_visual_paragraph_layout_api.cpp',
+  'src/text_visual_paragraph_complete_range.cpp',
   'src/text_window_analysis.cpp',
   'src/text_window_shaping.cpp',
   'src/text_window_progressive_candidate.cpp',
@@ -182,6 +183,18 @@ text_visual_window_weak_neutral_tests = executable(
 )
 test('render weak and neutral context beyond the complete-paragraph bound',
      text_visual_window_weak_neutral_tests,
+     timeout: 120)
+
+text_visual_paragraph_range_layout_tests = executable(
+  'plainroot-render-text-paragraph-range-layout-tests',
+  'tests/text_visual_paragraph_range_layout_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render bounded visual paragraph range layout positions',
+     text_visual_paragraph_range_layout_tests,
      timeout: 120)
 
 text_bidi_explicit_window_tests = executable(

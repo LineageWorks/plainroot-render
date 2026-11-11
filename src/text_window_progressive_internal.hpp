@@ -31,6 +31,8 @@ struct ProgressiveParagraphAnalysis final {
   bool has_language = false;
   std::uint64_t document_byte_base = 0;
   std::size_t source_byte_length = 0;
+  std::uint32_t paragraph_direction =
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO;
   Status status = Status::invalid_request;
   std::size_t source_bytes_scanned = 0;
   std::size_t retained_scratch_bytes = 0;

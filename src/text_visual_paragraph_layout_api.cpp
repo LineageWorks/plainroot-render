@@ -2,6 +2,7 @@
 
 #include "text_font_fallback.hpp"
 #include "text_internal.hpp"
+#include "text_visual_paragraph_range_internal.hpp"
 #include "text_visual_window_api_internal.hpp"
 #include "text_window_internal.hpp"
 
@@ -17,21 +18,6 @@ using plainroot::render::prototype::ProgressiveRunRef;
 using plainroot::render::prototype::Status;
 
 constexpr std::uint32_t kRtlBit = 0x80000000U;
-
-bool add_bytes(std::size_t amount, std::size_t *total) {
-  if (total == nullptr || amount >
-                              std::numeric_limits<std::size_t>::max() - *total)
-    return false;
-  *total += amount;
-  return true;
-}
-
-bool add_array_bytes(std::size_t count, std::size_t element_size,
-                     std::size_t *total) {
-  return element_size == 0 ||
-         (count <= std::numeric_limits<std::size_t>::max() / element_size &&
-          add_bytes(count * element_size, total));
-}
 
 bool range_is_grapheme_aligned(const ProgressiveParagraphAnalysis &analysis,
                                std::size_t start, std::size_t end) {
@@ -58,33 +44,12 @@ bool run_byte_range(const ProgressiveParagraphAnalysis &analysis,
   return *start < *end;
 }
 
-bool modeled_output_bytes(const plainroot_render_text_layout &layout,
-                          std::size_t grapheme_count,
-                          std::size_t *bytes) {
-  if (bytes == nullptr) return false;
-  std::size_t total = sizeof(layout);
-  if (!add_bytes(layout.text.capacity(), &total) ||
-      !add_array_bytes(layout.glyphs.capacity(),
-                       sizeof(plainroot_render_text_glyph_v1), &total) ||
-      !add_array_bytes(layout.glyph_font_indices.capacity(), sizeof(std::size_t),
-                       &total) ||
-      !add_array_bytes(layout.glyph_directions.capacity(), sizeof(std::uint32_t),
-                       &total) ||
-      !add_array_bytes(layout.fonts.capacity(),
-                       sizeof(std::shared_ptr<const plainroot_render_text_font_data>),
-                       &total) ||
-      grapheme_count >= std::numeric_limits<std::size_t>::max() / 2 - 1 ||
-      !add_array_bytes((grapheme_count + 1) * 2,
-                       sizeof(plainroot_render_text_caret_stop_data), &total))
-    return false;
-  *bytes = total;
-  return true;
-}
-
 plainroot_render_text_layout *create_range_layout(
     const ProgressiveParagraphAnalysis &analysis,
     std::size_t range_start, std::size_t range_end,
-    std::size_t output_budget_bytes) {
+    std::size_t output_budget_bytes,
+    std::size_t additional_shape_input_budget_bytes,
+    bool preserve_paragraph_visual_positions) {
   if (analysis.status != Status::ok || analysis.context == nullptr ||
       analysis.context->fonts.empty() || analysis.options.utf8 == nullptr ||
       range_start >= range_end || range_end > analysis.source_byte_length ||
@@ -93,6 +58,17 @@ plainroot_render_text_layout *create_range_layout(
       output_budget_bytes < range_end - range_start ||
       !range_is_grapheme_aligned(analysis, range_start, range_end))
     return nullptr;
+  if (preserve_paragraph_visual_positions &&
+      plainroot::render::prototype::visual_paragraph_direct_range_applies(
+          analysis.source_byte_length)) {
+    try {
+      return plainroot::render::prototype::create_visual_paragraph_direct_range(
+          analysis, range_start, range_end, output_budget_bytes,
+          additional_shape_input_budget_bytes);
+    } catch (...) {
+      return nullptr;
+    }
+  }
 
   try {
     auto layout = std::make_unique<plainroot_render_text_layout>();
@@ -115,18 +91,33 @@ plainroot_render_text_layout *create_range_layout(
     float ink_right = 0.0F;
     float ink_bottom = 0.0F;
     bool have_ink = false;
+    std::size_t first_selected_run = analysis.runs.size();
+    std::size_t last_selected_run = 0;
+    if (preserve_paragraph_visual_positions) {
+      for (std::size_t index = 0; index < analysis.runs.size(); ++index) {
+        std::size_t run_start = 0;
+        std::size_t run_end = 0;
+        if (!run_byte_range(analysis, analysis.runs[index], &run_start,
+                            &run_end))
+          return nullptr;
+        if (std::max(run_start, range_start) >=
+            std::min(run_end, range_end))
+          continue;
+        first_selected_run = std::min(first_selected_run, index);
+        last_selected_run = index;
+      }
+      if (first_selected_run == analysis.runs.size()) return nullptr;
+    }
+    std::size_t additional_shape_input_used = 0;
 
-    // ProgressiveRunRef is stored in visual order, matching the reusable
-    // paragraph's full bidi/script itemization.
-    for (const auto &run : analysis.runs) {
+    for (std::size_t index = 0; index < analysis.runs.size(); ++index) {
+      const auto &run = analysis.runs[index];
       std::size_t run_start = 0;
       std::size_t run_end = 0;
       if (!run_byte_range(analysis, run, &run_start, &run_end))
         return nullptr;
       const std::size_t selected_start = std::max(run_start, range_start);
       const std::size_t selected_end = std::min(run_end, range_end);
-      if (selected_start >= selected_end) continue;
-
       const std::size_t full_run_first =
           run.first_and_direction & ~kRtlBit;
       const std::size_t font_index =
@@ -137,8 +128,42 @@ plainroot_render_text_layout *create_range_layout(
       const std::uint32_t direction = (run.first_and_direction & kRtlBit) != 0
                                           ? PLAINROOT_RENDER_TEXT_RTL
                                           : PLAINROOT_RENDER_TEXT_LTR;
+
+      if (selected_start >= selected_end) {
+        if (preserve_paragraph_visual_positions &&
+            index > first_selected_run && index < last_selected_run) {
+          const std::size_t input_bytes = run_end - run_start;
+          if (input_bytes > additional_shape_input_budget_bytes ||
+              additional_shape_input_used >
+                  additional_shape_input_budget_bytes - input_bytes)
+            return nullptr;
+          auto omitted = plainroot::render::prototype::detail::shape_item(
+              analysis.context, &options, run_start, run_end, direction,
+              run.script_tag, font_index);
+          if (!omitted || !std::isfinite(omitted->metrics.advance_x))
+            return nullptr;
+          additional_shape_input_used += input_bytes;
+          visual_x += omitted->metrics.advance_x;
+          if (!std::isfinite(visual_x)) return nullptr;
+        }
+        continue;
+      }
+
+      const bool shape_full_run =
+          preserve_paragraph_visual_positions &&
+          (selected_start != run_start || selected_end != run_end);
+      const std::size_t shape_start = shape_full_run ? run_start : selected_start;
+      const std::size_t shape_end = shape_full_run ? run_end : selected_end;
+      if (shape_full_run) {
+        const std::size_t input_bytes = run_end - run_start;
+        if (input_bytes > additional_shape_input_budget_bytes ||
+            additional_shape_input_used >
+                additional_shape_input_budget_bytes - input_bytes)
+          return nullptr;
+        additional_shape_input_used += input_bytes;
+      }
       auto shaped = plainroot::render::prototype::detail::shape_item(
-          analysis.context, &options, selected_start, selected_end, direction,
+          analysis.context, &options, shape_start, shape_end, direction,
           run.script_tag, font_index);
       if (!shaped) return nullptr;
 
@@ -155,10 +180,23 @@ plainroot_render_text_layout *create_range_layout(
       const std::size_t cluster_shift = selected_start - range_start;
       for (std::size_t index = 0; index < shaped->glyphs.size(); ++index) {
         auto glyph = shaped->glyphs[index];
-        if (glyph.cluster >
-            std::numeric_limits<std::uint32_t>::max() - cluster_shift)
-          return nullptr;
-        glyph.cluster += static_cast<std::uint32_t>(cluster_shift);
+        if (shape_full_run) {
+          if (glyph.cluster >
+              std::numeric_limits<std::size_t>::max() - shape_start)
+            return nullptr;
+          const std::size_t source_cluster = shape_start + glyph.cluster;
+          if (source_cluster < selected_start || source_cluster >= selected_end)
+            continue;
+          const std::size_t local_cluster = source_cluster - range_start;
+          if (local_cluster > std::numeric_limits<std::uint32_t>::max())
+            return nullptr;
+          glyph.cluster = static_cast<std::uint32_t>(local_cluster);
+        } else {
+          if (glyph.cluster >
+              std::numeric_limits<std::uint32_t>::max() - cluster_shift)
+            return nullptr;
+          glyph.cluster += static_cast<std::uint32_t>(cluster_shift);
+        }
         glyph.x += run_shift;
         if (!std::isfinite(glyph.x)) return nullptr;
         layout->glyphs.push_back(glyph);
@@ -210,8 +248,8 @@ plainroot_render_text_layout *create_range_layout(
     const std::size_t grapheme_count = static_cast<std::size_t>(
         end_grapheme - first_grapheme);
     std::size_t estimated_output_bytes = 0;
-    if (!modeled_output_bytes(*layout, grapheme_count,
-                              &estimated_output_bytes) ||
+    if (!plainroot::render::prototype::modeled_visual_range_layout_bytes(
+            *layout, grapheme_count, &estimated_output_bytes) ||
         estimated_output_bytes > output_budget_bytes)
       return nullptr;
 
@@ -244,5 +282,34 @@ plainroot_render_text_visual_paragraph_create_range_layout_v1(
       options->document_byte_end - paragraph->analysis.document_byte_base);
   return create_range_layout(
       paragraph->analysis, start, end,
-      static_cast<std::size_t>(options->output_budget_bytes));
+      static_cast<std::size_t>(options->output_budget_bytes), 0, false);
+}
+
+extern "C" plainroot_render_text_layout *
+plainroot_render_text_visual_paragraph_create_range_layout_v2(
+    const plainroot_render_text_visual_paragraph_v1 *paragraph,
+    const plainroot_render_text_visual_paragraph_range_layout_options_v2 *options) {
+  if (paragraph == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options) || options->reserved != 0 ||
+      options->output_budget_bytes == 0 ||
+      options->output_budget_bytes >
+          std::numeric_limits<std::size_t>::max() ||
+      options->additional_shape_input_budget_bytes >
+          std::numeric_limits<std::size_t>::max() ||
+      options->document_byte_start < paragraph->analysis.document_byte_base ||
+      options->document_byte_end < options->document_byte_start ||
+      options->document_byte_end - paragraph->analysis.document_byte_base >
+          paragraph->analysis.source_byte_length)
+    return nullptr;
+
+  const std::size_t start = static_cast<std::size_t>(
+      options->document_byte_start - paragraph->analysis.document_byte_base);
+  const std::size_t end = static_cast<std::size_t>(
+      options->document_byte_end - paragraph->analysis.document_byte_base);
+  return create_range_layout(
+      paragraph->analysis, start, end,
+      static_cast<std::size_t>(options->output_budget_bytes),
+      static_cast<std::size_t>(
+          options->additional_shape_input_budget_bytes),
+      true);
 }

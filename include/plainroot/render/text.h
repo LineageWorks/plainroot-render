@@ -371,6 +371,21 @@ typedef struct plainroot_render_text_visual_paragraph_range_layout_options_v1 {
   uint64_t output_budget_bytes;
 } plainroot_render_text_visual_paragraph_range_layout_options_v1;
 
+/* V2 keeps the V1 absolute offsets, grapheme-aligned endpoints, and 64 KiB
+ * range maximum. It preserves paragraph-relative visual positions when
+ * selected logical bytes occupy discontiguous visual ranges. It shapes omitted
+ * runs and full runs partially intersected by the selection, retaining only
+ * selected glyphs. The additional input-byte budget bounds that work; it does
+ * not bound allocator or shaper overhead. */
+typedef struct plainroot_render_text_visual_paragraph_range_layout_options_v2 {
+  uint32_t struct_size;
+  uint32_t reserved;
+  uint64_t document_byte_start;
+  uint64_t document_byte_end;
+  uint64_t output_budget_bytes;
+  uint64_t additional_shape_input_budget_bytes;
+} plainroot_render_text_visual_paragraph_range_layout_options_v2;
+
 /* A bounded visual viewport over one complete logical paragraph. The input
  * bytes remain caller-owned for the call. The renderer resolves paragraph
  * bidi/script/fallback, then retains only complete glyph clusters around the
@@ -660,6 +675,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_visual_paragraph_create_range_layout_v1(
     const plainroot_render_text_visual_paragraph_v1 *paragraph,
     const plainroot_render_text_visual_paragraph_range_layout_options_v1 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_visual_paragraph_create_range_layout_v2(
+    const plainroot_render_text_visual_paragraph_v1 *paragraph,
+    const plainroot_render_text_visual_paragraph_range_layout_options_v2 *options);
 
 /* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
  * explicit line feeds, then resolve visual fragment order with the Unicode

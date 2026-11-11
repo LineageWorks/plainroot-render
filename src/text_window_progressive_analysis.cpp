@@ -117,6 +117,7 @@ void analyze_progressive_visual_paragraph(
     analysis->options.language = nullptr;
     analysis->document_byte_base = document_byte_base;
     analysis->source_byte_length = options->utf8_length;
+    analysis->paragraph_direction = paragraph_direction;
 
     if (options->utf8_length > paragraph_scratch_budget_bytes) {
       analysis->status = Status::resource_limit;
