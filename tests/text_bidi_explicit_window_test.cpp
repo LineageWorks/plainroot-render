@@ -16,7 +16,9 @@
 namespace {
 
 using plainroot::render::prototype::BidiExplicitWindow;
+using plainroot::render::prototype::BidiExplicitIndex;
 using plainroot::render::prototype::BidiExplicitWindowStatus;
+using plainroot::render::prototype::build_bidi_explicit_index;
 using plainroot::render::prototype::resolve_bidi_explicit_window;
 
 int failures = 0;
@@ -108,6 +110,41 @@ void explicit_level_and_class_cases() {
   };
   check_case(nested, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
              nested_levels, nested_types);
+  const std::string nested_utf8 = utf8(nested);
+  BidiExplicitWindow full_nested;
+  BidiExplicitIndex nested_index;
+  check(resolve_bidi_explicit_window(
+            nested_utf8, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            nested_utf8.size(), &full_nested) ==
+            BidiExplicitWindowStatus::ok,
+        "full explicit pass supplies the checkpoint reference");
+  check(build_bidi_explicit_index(
+            nested_utf8, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &nested_index) == BidiExplicitWindowStatus::ok,
+        "paragraph explicit-state index builds");
+  if (full_nested.items.size() == nested.size() &&
+      nested_index.status == BidiExplicitWindowStatus::ok) {
+    for (std::size_t i = 0; i < full_nested.items.size(); ++i) {
+      const auto& expected = full_nested.items[i];
+      const std::size_t next_offset =
+          i + 1 == full_nested.items.size()
+              ? nested_utf8.size()
+              : full_nested.items[i + 1].source_byte_offset;
+      BidiExplicitWindow actual;
+      check(resolve_bidi_explicit_window(
+                nested_index, nested_utf8, expected.source_byte_offset,
+                next_offset - expected.source_byte_offset, &actual) ==
+                BidiExplicitWindowStatus::ok,
+            "checkpoint replay resolves a one-codepoint window");
+      if (actual.items.size() == 1)
+        check(actual.items.front().explicit_level == expected.explicit_level &&
+                  actual.items.front().explicit_bidi_type ==
+                      expected.explicit_bidi_type &&
+                  actual.items.front().removed_from_implicit ==
+                      expected.removed_from_implicit,
+              "checkpoint replay matches full explicit state");
+    }
+  }
   const auto nested_final = icu_resolved_levels(nested, 0);
   check(nested_final.size() == nested.size(),
         "ICU resolves nested explicit-control fixture");
@@ -204,10 +241,96 @@ void rejects_unsupported_and_invalid_inputs() {
             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0, 7, &output) ==
             BidiExplicitWindowStatus::unsupported_fsi,
         "FSI is reported unsupported instead of guessed");
+  BidiExplicitIndex unsupported_index;
+  check(build_bidi_explicit_index(
+            "\xe2\x81\xa8x\xe2\x81\xa9",
+            PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &unsupported_index) == BidiExplicitWindowStatus::unsupported_fsi,
+        "checkpoint construction rejects unsupported FSI paragraphs");
   check(resolve_bidi_explicit_window(
             "x", PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0, 0x10001,
             &output) == BidiExplicitWindowStatus::invalid_request,
         "window byte limit is enforced");
+}
+
+void checkpoints_preserve_open_override_state() {
+  constexpr std::size_t stride =
+      plainroot::render::prototype::kBidiExplicitCheckpointStrideBytes;
+  std::string paragraph = "\xe2\x80\xae";  // RLO
+  paragraph.append(stride * 2 + 5, 'A');
+  paragraph.append("\xe2\x80\xac");  // PDF
+  paragraph.append(stride + 64, 'A');
+
+  BidiExplicitIndex index;
+  check(build_bidi_explicit_index(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &index) == BidiExplicitWindowStatus::ok,
+        "large explicit paragraph builds checkpoint state");
+  if (index.status != BidiExplicitWindowStatus::ok) return;
+
+  BidiExplicitWindow inside_override;
+  const std::size_t inside_offset = stride * 2;
+  check(resolve_bidi_explicit_window(index, paragraph, inside_offset, 128,
+                                     &inside_override) ==
+            BidiExplicitWindowStatus::ok,
+        "window after checkpoint restores open override state");
+  if (!inside_override.items.empty()) {
+    check(inside_override.items.front().explicit_level == 1,
+          "open RLO keeps its embedding level across the checkpoint");
+    check(inside_override.items.front().explicit_bidi_type ==
+              static_cast<std::int8_t>(U_RIGHT_TO_LEFT),
+          "open RLO keeps its override direction across the checkpoint");
+  }
+
+  const std::size_t after_pdf = stride * 2 + 5 + 6;
+  BidiExplicitWindow outside_override;
+  check(resolve_bidi_explicit_window(index, paragraph, after_pdf, 128,
+                                     &outside_override) ==
+            BidiExplicitWindowStatus::ok,
+        "window after PDF restores the parent state");
+  if (!outside_override.items.empty())
+    check(outside_override.items.front().explicit_level == 0 &&
+              outside_override.items.front().explicit_bidi_type ==
+                  static_cast<std::int8_t>(U_LEFT_TO_RIGHT),
+          "PDF pops the override before following text");
+
+  std::string same_content = paragraph;
+  BidiExplicitWindow mismatched_source;
+  check(resolve_bidi_explicit_window(index, same_content, inside_offset, 128,
+                                     &mismatched_source) ==
+            BidiExplicitWindowStatus::invalid_request,
+        "checkpoint index rejects a different source object");
+
+  std::string isolate_paragraph = "\xe2\x81\xa7";  // RLI
+  isolate_paragraph.append(stride * 2 + 5, 'A');
+  isolate_paragraph.append("\xe2\x81\xa9");  // PDI
+  isolate_paragraph.append(stride + 64, 'A');
+  BidiExplicitIndex isolate_index;
+  check(build_bidi_explicit_index(
+            isolate_paragraph,
+            PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &isolate_index) == BidiExplicitWindowStatus::ok,
+        "large isolate paragraph builds checkpoint state");
+  if (isolate_index.status != BidiExplicitWindowStatus::ok) return;
+
+  BidiExplicitWindow inside_isolate;
+  check(resolve_bidi_explicit_window(isolate_index, isolate_paragraph,
+                                     stride * 2, 128, &inside_isolate) ==
+            BidiExplicitWindowStatus::ok,
+        "window after checkpoint restores open isolate state");
+  if (!inside_isolate.items.empty())
+    check(inside_isolate.items.front().explicit_level == 1,
+          "open RLI keeps its embedding level across the checkpoint");
+
+  BidiExplicitWindow outside_isolate;
+  check(resolve_bidi_explicit_window(isolate_index, isolate_paragraph,
+                                     stride * 2 + 5 + 6, 128,
+                                     &outside_isolate) ==
+            BidiExplicitWindowStatus::ok,
+        "window after PDI restores the parent isolate state");
+  if (!outside_isolate.items.empty())
+    check(outside_isolate.items.front().explicit_level == 0,
+          "PDI pops the isolate before following text");
 }
 
 void large_source_retains_only_the_requested_window() {
@@ -231,6 +354,42 @@ void large_source_retains_only_the_requested_window() {
         "retained result capacity is bounded by the configured window");
   check(output.retained_capacity_bytes < source_size / 8,
         "retained analysis storage stays well below the source size");
+
+  BidiExplicitIndex index;
+  const auto index_status = build_bidi_explicit_index(
+      source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, &index);
+  check(index_status == BidiExplicitWindowStatus::ok,
+        "large paragraph explicit checkpoints build");
+  if (index_status != BidiExplicitWindowStatus::ok) return;
+  check(index.source_bytes_scanned == source_size,
+        "explicit checkpoint construction scans the borrowed source once");
+  const std::size_t maximum_checkpoints =
+      source_size / index.checkpoint_stride_bytes + 2;
+  check(index.retained_capacity_bytes <=
+            maximum_checkpoints *
+                sizeof(plainroot::render::prototype::BidiExplicitCheckpoint),
+        "checkpoint capacity is bounded by paragraph size and stride");
+  constexpr std::size_t profile_size = 256 * 1024 * 1024;
+  constexpr std::size_t profile_checkpoints =
+      profile_size /
+          plainroot::render::prototype::kBidiExplicitCheckpointStrideBytes +
+      2;
+  check(profile_checkpoints *
+                sizeof(plainroot::render::prototype::BidiExplicitCheckpoint) <
+            64 * 1024 * 1024,
+        "projected checkpoints for the 256 MiB profile fit the scratch budget");
+
+  BidiExplicitWindow replayed;
+  check(resolve_bidi_explicit_window(index, source,
+                                     source_size - window_size, window_size,
+                                     &replayed) ==
+            BidiExplicitWindowStatus::ok,
+        "tail viewport replays from a nearby explicit-state checkpoint");
+  check(replayed.source_bytes_scanned <=
+            index.checkpoint_stride_bytes + window_size,
+        "tail viewport replay reads at most one stride plus visible bytes");
+  check(replayed.items.size() == window_size,
+        "checkpointed tail viewport returns only visible code points");
 }
 
 }  // namespace
@@ -238,6 +397,7 @@ void large_source_retains_only_the_requested_window() {
 int main() {
   explicit_level_and_class_cases();
   rejects_unsupported_and_invalid_inputs();
+  checkpoints_preserve_open_override_state();
   large_source_retains_only_the_requested_window();
   return failures == 0 ? 0 : 1;
 }

@@ -186,6 +186,7 @@ test('render weak and neutral context beyond the complete-paragraph bound',
 
 text_bidi_explicit_window_tests = executable(
   'plainroot-render-text-bidi-explicit-window-tests',
+  'src/text_bidi_explicit_state.cpp',
   'src/text_bidi_explicit_window.cpp',
   'tests/text_bidi_explicit_window_test.cpp',
   dependencies: declare_dependency(

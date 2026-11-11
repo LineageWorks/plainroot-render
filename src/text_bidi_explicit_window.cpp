@@ -1,108 +1,96 @@
 #include "text_bidi_explicit_window.hpp"
 
+#include "text_bidi_explicit_state.hpp"
+
 #include <plainroot/render/text.h>
 
-#include <unicode/uchar.h>
-#include <unicode/utf8.h>
-
-#include <array>
-#include <limits>
+#include <algorithm>
+#include <utility>
 
 namespace plainroot::render::prototype {
 namespace {
 
-constexpr std::uint8_t kMaximumExplicitLevel = 125;
-constexpr std::size_t kStatusStackCapacity = kMaximumExplicitLevel + 2;
+using detail::ExplicitCodepointResult;
+using detail::find_paragraph_level;
+using detail::is_utf8_boundary;
+using detail::next_codepoint;
+using detail::process_explicit_codepoint;
 
-enum class Override : std::uint8_t { neutral, left_to_right, right_to_left };
-
-struct Status final {
-  std::uint8_t level = 0;
-  Override override = Override::neutral;
-  bool isolate = false;
-};
-
-bool next_codepoint(std::string_view text, std::size_t *offset,
-                    UChar32 *codepoint) {
-  if (offset == nullptr || codepoint == nullptr || *offset >= text.size() ||
-      text.size() > static_cast<std::size_t>(INT32_MAX))
-    return false;
-  auto index = static_cast<std::int32_t>(*offset);
-  UChar32 value = 0;
-  U8_NEXT(text.data(), index, static_cast<std::int32_t>(text.size()), value);
-  if (value < 0 || index <= static_cast<std::int32_t>(*offset)) return false;
-  *offset = static_cast<std::size_t>(index);
-  *codepoint = value;
-  return true;
+bool valid_paragraph_direction(std::uint32_t direction) {
+  return direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO ||
+         direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR ||
+         direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL;
 }
 
-bool is_boundary(std::string_view text, std::size_t offset) {
-  return offset == 0 || offset == text.size() ||
-         (static_cast<unsigned char>(text[offset]) & 0xc0u) != 0x80u;
+bool valid_window_request(std::string_view paragraph, std::size_t offset,
+                          std::size_t length) {
+  return !paragraph.empty() &&
+         paragraph.size() <= static_cast<std::size_t>(INT32_MAX) &&
+         length != 0 && length <= kBidiExplicitWindowMaximumBytes &&
+         offset <= paragraph.size() &&
+         length <= paragraph.size() - offset &&
+         is_utf8_boundary(paragraph, offset) &&
+         is_utf8_boundary(paragraph, offset + length);
 }
 
-bool is_isolate_initiator(UCharDirection type) {
-  return type == U_LEFT_TO_RIGHT_ISOLATE ||
-         type == U_RIGHT_TO_LEFT_ISOLATE ||
-         type == U_FIRST_STRONG_ISOLATE;
-}
-
-bool is_strong(UCharDirection type) {
-  return type == U_LEFT_TO_RIGHT || type == U_RIGHT_TO_LEFT ||
-         type == U_RIGHT_TO_LEFT_ARABIC;
-}
-
-std::uint8_t next_level(std::uint8_t current, bool right_to_left) {
-  std::uint16_t candidate = static_cast<std::uint16_t>(current) + 1;
-  if ((candidate & 1u) != static_cast<unsigned>(right_to_left)) ++candidate;
-  return candidate <= kMaximumExplicitLevel
-             ? static_cast<std::uint8_t>(candidate)
-             : 0;
-}
-
-void increment_saturating(std::size_t *value) {
-  if (*value != std::numeric_limits<std::size_t>::max()) ++*value;
-}
-
-BidiExplicitWindowStatus find_paragraph_level(std::string_view text,
-                                              std::uint8_t *level,
-                                              std::uint64_t *scanned) {
-  std::size_t offset = 0;
-  std::size_t isolate_depth = 0;
-  while (offset < text.size()) {
-    const std::size_t start = offset;
-    UChar32 codepoint = 0;
-    if (!next_codepoint(text, &offset, &codepoint))
-      return BidiExplicitWindowStatus::invalid_utf8;
-    if (scanned != nullptr) *scanned += offset - start;
-    const auto type = u_charDirection(codepoint);
-    if (type == U_BLOCK_SEPARATOR)
-      return BidiExplicitWindowStatus::paragraph_separator;
-    if (is_isolate_initiator(type)) {
-      increment_saturating(&isolate_depth);
-      continue;
-    }
-    if (type == U_POP_DIRECTIONAL_ISOLATE) {
-      if (isolate_depth > 0) --isolate_depth;
-      continue;
-    }
-    if (isolate_depth != 0 || !is_strong(type)) continue;
-    *level = type == U_LEFT_TO_RIGHT ? 0 : 1;
-    return BidiExplicitWindowStatus::ok;
-  }
-  *level = 0;
+BidiExplicitWindowStatus choose_paragraph_level(
+    std::string_view paragraph, std::uint32_t direction,
+    std::uint32_t *level, std::uint64_t *source_bytes_scanned) {
+  if (!valid_paragraph_direction(direction) || level == nullptr)
+    return BidiExplicitWindowStatus::invalid_request;
+  if (direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO)
+    return find_paragraph_level(paragraph, level, source_bytes_scanned);
+  *level = direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL ? 1 : 0;
   return BidiExplicitWindowStatus::ok;
 }
 
-std::int8_t override_type(Override value) {
-  return static_cast<std::int8_t>(value == Override::left_to_right
-                                      ? U_LEFT_TO_RIGHT
-                                      : U_RIGHT_TO_LEFT);
+void append_window_item(std::vector<BidiExplicitWindowItem> *items,
+                        std::size_t source_offset, UChar32 codepoint,
+                        const ExplicitCodepointResult& resolved,
+                        std::size_t window_start, std::size_t window_end) {
+  if (items == nullptr || source_offset < window_start ||
+      source_offset >= window_end)
+    return;
+  items->push_back({static_cast<std::uint32_t>(source_offset),
+                    static_cast<std::uint32_t>(codepoint), resolved.level,
+                    resolved.original_type, resolved.effective_type,
+                    resolved.removed_from_implicit});
 }
 
-void apply_override(const Status &status, std::int8_t *type) {
-  if (status.override != Override::neutral)
-    *type = override_type(status.override);
+BidiExplicitWindowStatus scan_window(
+    std::string_view paragraph, std::size_t scan_start,
+    std::size_t scan_end, std::size_t window_start, std::size_t window_end,
+    BidiExplicitState *state, std::vector<BidiExplicitWindowItem> *items,
+    std::uint64_t *source_bytes_scanned) {
+  if (state == nullptr || items == nullptr || scan_start > window_start ||
+      window_start >= window_end || window_end > scan_end ||
+      scan_end > paragraph.size() ||
+      !is_utf8_boundary(paragraph, scan_start))
+    return BidiExplicitWindowStatus::invalid_request;
+
+  std::size_t offset = scan_start;
+  while (offset < scan_end) {
+    const std::size_t start = offset;
+    UChar32 codepoint = 0;
+    if (!next_codepoint(paragraph, &offset, &codepoint))
+      return BidiExplicitWindowStatus::invalid_utf8;
+    if (offset > scan_end)
+      return BidiExplicitWindowStatus::invalid_request;
+    if (source_bytes_scanned != nullptr)
+      *source_bytes_scanned += offset - start;
+
+    ExplicitCodepointResult resolved;
+    const auto status = process_explicit_codepoint(codepoint, state, &resolved);
+    if (status != BidiExplicitWindowStatus::ok) return status;
+    append_window_item(items, start, codepoint, resolved, window_start,
+                       window_end);
+  }
+  return BidiExplicitWindowStatus::ok;
+}
+
+void set_window_capacity(BidiExplicitWindow *window) {
+  window->retained_capacity_bytes =
+      window->items.capacity() * sizeof(BidiExplicitWindowItem);
 }
 
 }  // namespace
@@ -113,192 +101,169 @@ BidiExplicitWindowStatus resolve_bidi_explicit_window(
     BidiExplicitWindow *result) noexcept {
   if (result == nullptr) return BidiExplicitWindowStatus::invalid_request;
   *result = BidiExplicitWindow{};
-
-  if (paragraph_utf8.empty() ||
-      paragraph_utf8.size() > static_cast<std::size_t>(INT32_MAX) ||
-      window_byte_length == 0 ||
-      window_byte_length > kBidiExplicitWindowMaximumBytes ||
-      window_byte_offset > paragraph_utf8.size() ||
-      window_byte_length > paragraph_utf8.size() - window_byte_offset ||
-      !is_boundary(paragraph_utf8, window_byte_offset) ||
-      !is_boundary(paragraph_utf8, window_byte_offset + window_byte_length) ||
-      (paragraph_direction !=
-           PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO &&
-       paragraph_direction != PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR &&
-       paragraph_direction != PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL)) {
+  if (!valid_window_request(paragraph_utf8, window_byte_offset,
+                            window_byte_length)) {
     result->status = BidiExplicitWindowStatus::invalid_request;
     return result->status;
   }
 
   try {
-    if (paragraph_direction ==
-        PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO) {
-      const auto status = find_paragraph_level(
-          paragraph_utf8, &result->paragraph_level,
-          &result->source_bytes_scanned);
-      if (status != BidiExplicitWindowStatus::ok) {
-        result->status = status;
-        return status;
-      }
-    } else {
-      result->paragraph_level =
-          paragraph_direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL
-              ? 1
-              : 0;
+    std::uint32_t paragraph_level = 0;
+    auto status = choose_paragraph_level(
+        paragraph_utf8, paragraph_direction, &paragraph_level,
+        &result->source_bytes_scanned);
+    if (status != BidiExplicitWindowStatus::ok) {
+      result->status = status;
+      return status;
     }
+    result->paragraph_level = static_cast<std::uint8_t>(paragraph_level);
 
-    std::array<Status, kStatusStackCapacity> stack{};
-    stack[0].level = result->paragraph_level;
-    std::size_t stack_size = 1;
-    std::size_t overflow_isolate_count = 0;
-    std::size_t overflow_embedding_count = 0;
-    std::size_t valid_isolate_count = 0;
-    const std::size_t window_end = window_byte_offset + window_byte_length;
+    BidiExplicitState state{};
+    state.stack[0].level = result->paragraph_level;
     std::vector<BidiExplicitWindowItem> items;
     items.reserve(window_byte_length);
+    status = scan_window(
+        paragraph_utf8, 0, paragraph_utf8.size(), window_byte_offset,
+        window_byte_offset + window_byte_length, &state, &items,
+        &result->source_bytes_scanned);
+    if (status != BidiExplicitWindowStatus::ok) {
+      result->status = status;
+      return status;
+    }
+    if (items.empty()) {
+      result->status = BidiExplicitWindowStatus::invalid_request;
+      return result->status;
+    }
+    result->items.swap(items);
+    set_window_capacity(result);
+    result->status = BidiExplicitWindowStatus::ok;
+    return result->status;
+  } catch (...) {
+    result->status = BidiExplicitWindowStatus::resource_limit;
+    return result->status;
+  }
+}
 
+BidiExplicitWindowStatus build_bidi_explicit_index(
+    std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
+    BidiExplicitIndex *result) noexcept {
+  if (result == nullptr) return BidiExplicitWindowStatus::invalid_request;
+  *result = BidiExplicitIndex{};
+  if (paragraph_utf8.empty() ||
+      paragraph_utf8.size() > static_cast<std::size_t>(INT32_MAX) ||
+      !valid_paragraph_direction(paragraph_direction)) {
+    result->status = BidiExplicitWindowStatus::invalid_request;
+    return result->status;
+  }
+
+  try {
+    BidiExplicitIndex next;
+    next.checkpoint_stride_bytes = kBidiExplicitCheckpointStrideBytes;
+    std::uint32_t paragraph_level = 0;
+    auto status = choose_paragraph_level(
+        paragraph_utf8, paragraph_direction, &paragraph_level,
+        &next.source_bytes_scanned);
+    if (status != BidiExplicitWindowStatus::ok) {
+      result->status = status;
+      return status;
+    }
+    next.paragraph_level = static_cast<std::uint8_t>(paragraph_level);
+
+    const std::size_t maximum_checkpoints =
+        paragraph_utf8.size() / kBidiExplicitCheckpointStrideBytes + 2;
+    next.checkpoints.reserve(maximum_checkpoints);
+    BidiExplicitState state{};
+    state.stack[0].level = next.paragraph_level;
+    next.checkpoints.push_back({0, state});
+
+    std::size_t next_checkpoint_offset = kBidiExplicitCheckpointStrideBytes;
     std::size_t offset = 0;
     while (offset < paragraph_utf8.size()) {
+      if (offset >= next_checkpoint_offset) {
+        next.checkpoints.push_back(
+            {static_cast<std::uint32_t>(offset), state});
+        next_checkpoint_offset += kBidiExplicitCheckpointStrideBytes;
+      }
+
       const std::size_t start = offset;
       UChar32 codepoint = 0;
       if (!next_codepoint(paragraph_utf8, &offset, &codepoint)) {
         result->status = BidiExplicitWindowStatus::invalid_utf8;
         return result->status;
       }
-      result->source_bytes_scanned += offset - start;
-
-      const auto original_type = u_charDirection(codepoint);
-      if (original_type == U_BLOCK_SEPARATOR) {
-        result->status = BidiExplicitWindowStatus::paragraph_separator;
-        return result->status;
-      }
-      if (original_type == U_FIRST_STRONG_ISOLATE) {
-        result->status = BidiExplicitWindowStatus::unsupported_fsi;
-        return result->status;
-      }
-
-      bool removed = false;
-      std::int8_t effective_type =
-          static_cast<std::int8_t>(original_type);
-      std::uint8_t level = stack[stack_size - 1].level;
-      const auto push = [&](std::uint8_t new_level, Override new_override,
-                            bool isolate) {
-        if (new_level > kMaximumExplicitLevel ||
-            stack_size >= stack.size())
-          return false;
-        stack[stack_size++] = {new_level, new_override, isolate};
-        return true;
-      };
-
-      switch (original_type) {
-        case U_RIGHT_TO_LEFT_EMBEDDING:
-        case U_RIGHT_TO_LEFT_OVERRIDE:
-        case U_LEFT_TO_RIGHT_EMBEDDING:
-        case U_LEFT_TO_RIGHT_OVERRIDE: {
-          removed = true;
-          effective_type = static_cast<std::int8_t>(U_BOUNDARY_NEUTRAL);
-          const bool rtl = original_type == U_RIGHT_TO_LEFT_EMBEDDING ||
-                           original_type == U_RIGHT_TO_LEFT_OVERRIDE;
-          const std::uint8_t new_level = next_level(level, rtl);
-          if (overflow_isolate_count == 0 &&
-              overflow_embedding_count == 0 && new_level != 0) {
-            const Override new_override =
-                original_type == U_RIGHT_TO_LEFT_OVERRIDE
-                    ? Override::right_to_left
-                    : original_type == U_LEFT_TO_RIGHT_OVERRIDE
-                          ? Override::left_to_right
-                          : Override::neutral;
-            if (!push(new_level, new_override, false)) {
-              result->status = BidiExplicitWindowStatus::resource_limit;
-              return result->status;
-            }
-          } else if (overflow_isolate_count == 0) {
-            increment_saturating(&overflow_embedding_count);
-          }
-          break;
-        }
-        case U_POP_DIRECTIONAL_FORMAT:
-          removed = true;
-          effective_type = static_cast<std::int8_t>(U_BOUNDARY_NEUTRAL);
-          if (overflow_isolate_count > 0) {
-            break;
-          }
-          if (overflow_embedding_count > 0) {
-            --overflow_embedding_count;
-          } else if (stack_size > 1 && !stack[stack_size - 1].isolate) {
-            --stack_size;
-          }
-          break;
-        case U_RIGHT_TO_LEFT_ISOLATE:
-        case U_LEFT_TO_RIGHT_ISOLATE: {
-          effective_type = static_cast<std::int8_t>(
-              original_type == U_RIGHT_TO_LEFT_ISOLATE ? U_RIGHT_TO_LEFT
-                                                       : U_LEFT_TO_RIGHT);
-          const std::uint8_t new_level =
-              next_level(level, original_type == U_RIGHT_TO_LEFT_ISOLATE);
-          if (new_level != 0 && overflow_isolate_count == 0 &&
-              overflow_embedding_count == 0) {
-            if (!push(new_level, Override::neutral, true)) {
-              result->status = BidiExplicitWindowStatus::resource_limit;
-              return result->status;
-            }
-            increment_saturating(&valid_isolate_count);
-          } else {
-            increment_saturating(&overflow_isolate_count);
-          }
-          break;
-        }
-        case U_POP_DIRECTIONAL_ISOLATE:
-          if (overflow_isolate_count > 0) {
-            --overflow_isolate_count;
-          } else if (valid_isolate_count > 0) {
-            overflow_embedding_count = 0;
-            while (stack_size > 1 && !stack[stack_size - 1].isolate)
-              --stack_size;
-            if (stack_size <= 1) {
-              result->status = BidiExplicitWindowStatus::resource_limit;
-              return result->status;
-            }
-            --stack_size;
-            --valid_isolate_count;
-          }
-          level = stack[stack_size - 1].level;
-          effective_type = static_cast<std::int8_t>(U_OTHER_NEUTRAL);
-          break;
-        case U_BOUNDARY_NEUTRAL:
-          removed = true;
-          level = stack[stack_size - 1].level;
-          break;
-        default:
-          apply_override(stack[stack_size - 1], &effective_type);
-          break;
-      }
-
-      if (start >= window_byte_offset && start < window_end) {
-        if (offset > window_end ||
-            start > std::numeric_limits<std::uint32_t>::max()) {
-          result->status = BidiExplicitWindowStatus::invalid_request;
-          return result->status;
-        }
-        items.push_back({
-            static_cast<std::uint32_t>(start),
-            static_cast<std::uint32_t>(codepoint), level,
-            static_cast<std::int8_t>(original_type), effective_type, removed});
+      next.source_bytes_scanned += offset - start;
+      ExplicitCodepointResult ignored;
+      status = process_explicit_codepoint(codepoint, &state, &ignored);
+      if (status != BidiExplicitWindowStatus::ok) {
+        result->status = status;
+        return status;
       }
     }
 
+    next.borrowed_source = paragraph_utf8.data();
+    next.source_byte_length = paragraph_utf8.size();
+    next.retained_capacity_bytes =
+        next.checkpoints.capacity() * sizeof(BidiExplicitCheckpoint);
+    next.status = BidiExplicitWindowStatus::ok;
+    *result = std::move(next);
+    return result->status;
+  } catch (...) {
+    result->status = BidiExplicitWindowStatus::resource_limit;
+    return result->status;
+  }
+}
+
+BidiExplicitWindowStatus resolve_bidi_explicit_window(
+    const BidiExplicitIndex& index, std::string_view paragraph_utf8,
+    std::size_t window_byte_offset, std::size_t window_byte_length,
+    BidiExplicitWindow *result) noexcept {
+  if (result == nullptr) return BidiExplicitWindowStatus::invalid_request;
+  *result = BidiExplicitWindow{};
+  if (index.status != BidiExplicitWindowStatus::ok ||
+      index.borrowed_source != paragraph_utf8.data() ||
+      index.source_byte_length != paragraph_utf8.size() ||
+      index.checkpoint_stride_bytes != kBidiExplicitCheckpointStrideBytes ||
+      !valid_window_request(paragraph_utf8, window_byte_offset,
+                            window_byte_length) ||
+      index.checkpoints.empty()) {
+    result->status = BidiExplicitWindowStatus::invalid_request;
+    return result->status;
+  }
+
+  try {
+    const auto checkpoint_after = std::upper_bound(
+        index.checkpoints.begin(), index.checkpoints.end(), window_byte_offset,
+        [](std::size_t offset, const BidiExplicitCheckpoint& checkpoint) {
+          return offset < checkpoint.source_byte_offset;
+        });
+    if (checkpoint_after == index.checkpoints.begin()) {
+      result->status = BidiExplicitWindowStatus::invalid_request;
+      return result->status;
+    }
+    const auto& checkpoint = *(checkpoint_after - 1);
+    BidiExplicitState state = checkpoint.state;
+    std::vector<BidiExplicitWindowItem> items;
+    items.reserve(window_byte_length);
+    const auto status = scan_window(
+        paragraph_utf8, checkpoint.source_byte_offset,
+        window_byte_offset + window_byte_length, window_byte_offset,
+        window_byte_offset + window_byte_length, &state, &items,
+        &result->source_bytes_scanned);
+    if (status != BidiExplicitWindowStatus::ok) {
+      result->status = status;
+      return status;
+    }
     if (items.empty()) {
       result->status = BidiExplicitWindowStatus::invalid_request;
       return result->status;
     }
+    result->paragraph_level = index.paragraph_level;
     result->items.swap(items);
-    result->retained_capacity_bytes =
-        result->items.capacity() * sizeof(BidiExplicitWindowItem);
+    set_window_capacity(result);
     result->status = BidiExplicitWindowStatus::ok;
     return result->status;
   } catch (...) {
     result->status = BidiExplicitWindowStatus::resource_limit;
-    result->retained_capacity_bytes = 0;
     return result->status;
   }
 }
