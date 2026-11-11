@@ -1,5 +1,6 @@
 #include "text_bidi_weak_source_internal.hpp"
 
+#include "text_bidi_n0_source.hpp"
 #include "text_bidi_source.hpp"
 
 #include <algorithm>
@@ -104,6 +105,7 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
   next.long_terminator_runs.reserve(maximum_checkpoints);
   next.long_neutral_runs.reserve(maximum_checkpoints);
   BidiWeakPassState state = initial_bidi_weak_state(next.paragraph_level);
+  BidiN0SourceBuilder n0_builder(source.byte_length, next.paragraph_level);
   next.checkpoints.push_back({0, state});
   std::uint32_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
   BidiUtf8Scanner scanner(source);
@@ -138,6 +140,7 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
     next.source_bytes_scanned += source_end - source_start;
 
     BidiWeakStepResult ignored;
+    const BidiWeakPassState state_before = state;
     const bool had_pending_et = state.pending_et_run;
     const auto pending_et_start = state.pending_et_start_byte_offset;
     const bool pending_et_preceded_by_en = state.pending_et_preceded_by_en;
@@ -150,6 +153,8 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
       next.source_bytes_read += scanner.source_bytes_read();
       return status;
     }
+    n0_builder.consume(codepoint, source_start, source_end, state_before, state,
+                       ignored);
     if (had_pending_et && !state.pending_et_run) {
       const auto resolved_type =
           pending_et_resolution_known
@@ -178,10 +183,12 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
   next.source_bytes_read += scanner.source_bytes_read();
 
   if (state.pending_et_run || state.pending_neutral_run) {
+    const BidiWeakPassState state_before = state;
     const bool had_pending_et = state.pending_et_run;
     const auto pending_et_start = state.pending_et_start_byte_offset;
     BidiWeakStepResult final_step;
     detail::finish_bidi_weak_pass(source.byte_length, &state, &final_step);
+    n0_builder.finish_pending(state_before, final_step);
     if (had_pending_et && pending_et_start < source.byte_length) {
       const auto resolved_et_type = state.previous_resolved_type;
       cache_et_run_resolution(&next, pending_et_start, source.byte_length,
@@ -202,10 +209,14 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
     }
   }
 
+  n0_builder.finish(&next);
+
   next.retained_capacity_bytes =
       next.checkpoints.capacity() * sizeof(BidiWeakCheckpoint) +
       next.long_terminator_runs.capacity() * sizeof(BidiWeakTerminatorRun) +
-      next.long_neutral_runs.capacity() * sizeof(BidiWeakNeutralRun);
+      next.long_neutral_runs.capacity() * sizeof(BidiWeakNeutralRun) +
+      next.resolved_brackets.capacity() * sizeof(BidiWeakResolvedBracket) +
+      next.strong_blocks.capacity() * sizeof(BidiWeakStrongBlock);
   next.status = BidiExplicitWindowStatus::ok;
   *result = std::move(next);
   return result->status;

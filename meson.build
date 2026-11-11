@@ -234,6 +234,8 @@ text_bidi_source_tests = executable(
   'src/text_bidi_weak_state.cpp',
   'src/text_bidi_neutral_state.cpp',
   'src/text_bidi_n0.cpp',
+  'src/text_bidi_n0_source_index.cpp',
+  'src/text_bidi_n0_source_query.cpp',
   'src/text_bidi_weak_window.cpp',
   'src/text_bidi_weak_source.cpp',
   'src/text_bidi_weak_source_scan.cpp',

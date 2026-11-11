@@ -1,5 +1,6 @@
 #include "text_bidi_weak_source_internal.hpp"
 
+#include "text_bidi_n0_source.hpp"
 #include "text_bidi_source.hpp"
 
 #include <algorithm>
@@ -7,8 +8,8 @@
 namespace plainroot::render::prototype {
 
 using detail::BidiParagraphSource;
+using source_impl::apply_source_bidi_n0_window;
 using source_impl::build_source_index;
-using source_impl::choose_paragraph_level;
 using source_impl::scan_window_from_state;
 using source_impl::validate_window_request;
 
@@ -26,21 +27,16 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     return status;
   }
   try {
-    std::uint32_t paragraph_level = 0;
-    status = choose_paragraph_level(
-        paragraph, paragraph_direction, &paragraph_level,
-        &result->source_bytes_scanned, &result->source_bytes_read);
+    BidiWeakIndex index;
+    status = build_source_index(paragraph, paragraph_direction, &index);
     if (status != BidiExplicitWindowStatus::ok) {
       result->status = status;
       return status;
     }
-    result->paragraph_level = static_cast<std::uint8_t>(paragraph_level);
-    result->items.reserve(window_byte_length);
-    status = scan_window_from_state(
-        paragraph, 0, window_byte_offset,
-        window_byte_offset + window_byte_length, false,
-        detail::initial_bidi_weak_state(result->paragraph_level), nullptr,
-        nullptr, result);
+    status = resolve_bidi_weak_types_window(
+        index, paragraph, window_byte_offset, window_byte_length, result);
+    result->source_bytes_scanned += index.source_bytes_scanned;
+    result->source_bytes_read += index.source_bytes_read;
     result->status = status;
     return status;
   } catch (...) {
@@ -117,6 +113,9 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
         paragraph, checkpoint.source_byte_offset, window_byte_offset,
         window_byte_offset + window_byte_length, true, checkpoint.state,
         &index.long_terminator_runs, &index.long_neutral_runs, result);
+    if (status == BidiExplicitWindowStatus::ok)
+      status = apply_source_bidi_n0_window(index, paragraph, window_byte_offset,
+                                           window_byte_length, result);
     result->status = status;
     return status;
   } catch (...) {

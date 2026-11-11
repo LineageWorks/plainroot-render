@@ -19,6 +19,7 @@ namespace {
 using plainroot::render::prototype::BidiExplicitWindow;
 using plainroot::render::prototype::BidiExplicitWindowStatus;
 using plainroot::render::prototype::BidiWeakIndex;
+using plainroot::render::prototype::BidiWeakN0IndexStatus;
 using plainroot::render::prototype::kBidiExplicitWindowMaximumBytes;
 using plainroot::render::prototype::build_bidi_weak_index;
 using plainroot::render::prototype::resolve_bidi_weak_types_window;
@@ -488,6 +489,115 @@ void streamed_bidi_index_replays_long_neutral_runs() {
         "file-backed replay does not read through the rest of the neutral run");
 }
 
+void streamed_n0_indexes_long_bracket_context_with_bounded_storage() {
+  const std::string hebrew = utf8(u"\u05d0");
+  const std::string paragraph =
+      hebrew + "   (" + std::string(300 * 1024, ' ') + hebrew + ")A";
+  GeneratedSource storage{paragraph, 0, 4093};
+  const auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x2b01);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "file-backed N0 indexes a bracket pair beyond the in-memory limit");
+  check(index.n0_index_status == BidiWeakN0IndexStatus::complete,
+        "long source has a complete bounded N0 index");
+  check(index.resolved_brackets.size() == 2,
+        "resolved N0 pair retains only its two source endpoints");
+  check(index.retained_capacity_bytes < paragraph.size() / 16,
+        "long-paragraph N0 and weak indexes remain sparse");
+  if (index.status != BidiExplicitWindowStatus::ok ||
+      index.n0_index_status != BidiWeakN0IndexStatus::complete)
+    return;
+
+  const auto target = static_cast<std::uint32_t>(hebrew.size());
+  BidiExplicitWindow reference_neutral;
+  const std::string short_paragraph =
+      hebrew + "   (" + std::string(16, ' ') + hebrew + ")A";
+  check(resolve_bidi_weak_types_window(
+            short_paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            target, 4, &reference_neutral) == BidiExplicitWindowStatus::ok,
+        "short in-memory reference resolves the same bracket context");
+
+  BidiExplicitWindow output;
+  check(resolve_bidi_weak_types_window(index, source, target, 1, &output) ==
+            BidiExplicitWindowStatus::ok,
+        "N0-aware query resolves a neutral range before the opening bracket");
+  check(output.items.size() == 1 &&
+            output.items.front().weak_bidi_type == U_RIGHT_TO_LEFT,
+        "long-source neutral output uses its enclosing bracket context");
+
+  BidiExplicitWindow matching_neutral;
+  check(resolve_bidi_weak_types_window(index, source, target, 4,
+                                       &matching_neutral) ==
+            BidiExplicitWindowStatus::ok,
+        "long-source query resolves neutrals and a paired endpoint together");
+  check(matching_neutral.items.size() == reference_neutral.items.size(),
+        "long-source and complete-paragraph windows return matching sizes");
+  if (matching_neutral.items.size() == reference_neutral.items.size())
+    for (std::size_t i = 0; i < matching_neutral.items.size(); ++i)
+      check(
+          matching_neutral.items[i].weak_bidi_type ==
+                  reference_neutral.items[i].weak_bidi_type &&
+              matching_neutral.items[i].resolved_level ==
+                  reference_neutral.items[i].resolved_level,
+          "long-source N0/N1 output matches the complete-paragraph reference");
+
+  const auto open_offset = static_cast<std::uint32_t>(hebrew.size() + 3);
+  BidiExplicitWindow open_bracket;
+  check(resolve_bidi_weak_types_window(index, source, open_offset, 1,
+                                       &open_bracket) ==
+            BidiExplicitWindowStatus::ok,
+        "viewport query returns a bracket resolved outside the viewport");
+  check(open_bracket.items.size() == 1 &&
+            open_bracket.items.front().weak_bidi_type == U_RIGHT_TO_LEFT,
+        "file-backed N0 applies the pair's resolved direction to its endpoint");
+}
+
+void streamed_n0_reports_its_bracket_pair_cap() {
+  constexpr std::size_t pair_count =
+      plainroot::render::prototype::kBidiWeakN0MaximumBracketPairs + 1;
+  std::string paragraph;
+  paragraph.reserve(pair_count * 2);
+  for (std::size_t i = 0; i < pair_count; ++i)
+    paragraph += "()";
+  GeneratedSource storage{paragraph, 0, 8191};
+  const auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x2b02);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "bracket-heavy sources keep their weak checkpoint index");
+  check(index.n0_index_status == BidiWeakN0IndexStatus::pair_limit_reached,
+        "bracket-heavy sources explicitly report the N0 metadata cap");
+  check(
+      index.resolved_brackets.empty(),
+      "an incomplete N0 index is discarded instead of exposing partial pairs");
+}
+
+void streamed_n0_reports_bracket_stack_fallback() {
+  const std::string paragraph =
+      std::string(64, '(') + utf8(u"\u05d0") + std::string(64, ')');
+  GeneratedSource storage{paragraph, 0, 7};
+  const auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x2b03);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "over-depth bracket input still gets a weak and neutral index");
+  check(index.n0_index_status ==
+            BidiWeakN0IndexStatus::bracket_stack_limit_reached,
+        "source-backed N0 reports its 63-entry stack fallback");
+  check(index.resolved_brackets.empty(),
+        "stack overflow never exposes partial bracket resolutions");
+}
+
 } // namespace
 
 int main() {
@@ -497,5 +607,8 @@ int main() {
   streamed_bidi_checkpoint_levels_match_icu_across_long_mixed_text();
   streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();
   streamed_bidi_index_replays_long_neutral_runs();
+  streamed_n0_indexes_long_bracket_context_with_bounded_storage();
+  streamed_n0_reports_its_bracket_pair_cap();
+  streamed_n0_reports_bracket_stack_fallback();
   return failures == 0 ? 0 : 1;
 }
