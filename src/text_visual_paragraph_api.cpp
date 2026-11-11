@@ -22,8 +22,37 @@ plainroot_render_text_visual_paragraph_create_v1(
       return paragraph.release();
 
     plainroot::render::prototype::analyze_progressive_visual_paragraph(
-        context, &options->paragraph, options->document_byte_base,
+        context, &options->paragraph, options->paragraph.direction,
+        options->document_byte_base,
         static_cast<std::size_t>(options->scratch_budget_bytes),
+        &paragraph->analysis);
+    return paragraph.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+plainroot_render_text_visual_paragraph_v1 *
+plainroot_render_text_visual_paragraph_create_v2(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_visual_paragraph_options_v2 *options) {
+  try {
+    auto paragraph =
+        std::make_unique<plainroot_render_text_visual_paragraph_v1>();
+    if (options == nullptr || options->struct_size != sizeof(*options) ||
+        options->reserved != 0 ||
+        options->base.struct_size != sizeof(options->base) ||
+        options->base.scratch_budget_bytes == 0 ||
+        options->base.scratch_budget_bytes >
+            std::numeric_limits<std::size_t>::max() ||
+        options->paragraph_direction >
+            PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL)
+      return paragraph.release();
+
+    plainroot::render::prototype::analyze_progressive_visual_paragraph(
+        context, &options->base.paragraph, options->paragraph_direction,
+        options->base.document_byte_base,
+        static_cast<std::size_t>(options->base.scratch_budget_bytes),
         &paragraph->analysis);
     return paragraph.release();
   } catch (...) {

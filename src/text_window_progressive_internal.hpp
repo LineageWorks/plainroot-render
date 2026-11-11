@@ -50,6 +50,7 @@ struct ProgressiveParagraphAnalysis final {
 void analyze_progressive_visual_paragraph(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options,
+    std::uint32_t paragraph_direction,
     std::uint64_t document_byte_base,
     std::size_t paragraph_scratch_budget_bytes,
     ProgressiveParagraphAnalysis *analysis) noexcept;

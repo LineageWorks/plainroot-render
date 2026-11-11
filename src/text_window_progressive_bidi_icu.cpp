@@ -91,8 +91,9 @@ IcuBidiStatus build_progressive_runs_icu(
       logical.size() > static_cast<std::size_t>(INT_MAX) ||
       script_scratch == nullptr || runs == nullptr ||
       scratch_bytes_estimate == nullptr ||
-      (direction != PLAINROOT_RENDER_TEXT_LTR &&
-       direction != PLAINROOT_RENDER_TEXT_RTL))
+      (direction != PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO &&
+       direction != PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR &&
+       direction != PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL))
     return IcuBidiStatus::failed;
 
   std::size_t utf16_length = 0;
@@ -161,7 +162,11 @@ IcuBidiStatus build_progressive_runs_icu(
       return status_from_icu(status);
 
     const UBiDiLevel para_level =
-        direction == PLAINROOT_RENDER_TEXT_RTL ? UBIDI_RTL : UBIDI_LTR;
+        direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO
+            ? UBIDI_DEFAULT_LTR
+            : direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL
+                  ? UBIDI_RTL
+                  : UBIDI_LTR;
     ubidi_setPara(paragraph.get(), utf16.data(),
                   static_cast<int32_t>(utf16_length), para_level, nullptr,
                   &status);

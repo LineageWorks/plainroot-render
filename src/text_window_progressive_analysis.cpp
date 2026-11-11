@@ -83,6 +83,7 @@ bool reserve_analysis_storage(
 void analyze_progressive_visual_paragraph(
     const plainroot_render_text_context *context,
     const plainroot_render_text_layout_options_v1 *options,
+    std::uint32_t paragraph_direction,
     std::uint64_t document_byte_base,
     std::size_t paragraph_scratch_budget_bytes,
     ProgressiveParagraphAnalysis *analysis) noexcept {
@@ -95,6 +96,12 @@ void analyze_progressive_visual_paragraph(
         paragraph_scratch_budget_bytes == 0 ||
         (options->direction != PLAINROOT_RENDER_TEXT_LTR &&
          options->direction != PLAINROOT_RENDER_TEXT_RTL) ||
+        (paragraph_direction !=
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO &&
+         paragraph_direction !=
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR &&
+         paragraph_direction !=
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL) ||
         !std::isfinite(options->font_size) || options->font_size <= 0.0F ||
         options->font_size > 4096.0F ||
         document_byte_base >
@@ -163,7 +170,7 @@ void analyze_progressive_visual_paragraph(
     const auto bidi_started = Clock::now();
     std::size_t bidi_peak_scratch_bytes = analysis->retained_scratch_bytes;
     const auto bidi_status = build_progressive_runs_icu(
-        analysis->logical, analysis->codepoints, options->direction,
+        analysis->logical, analysis->codepoints, paragraph_direction,
         options->script_tag, &analysis->script_scratch, &analysis->runs,
         paragraph_scratch_budget_bytes, analysis->retained_scratch_bytes,
         &bidi_peak_scratch_bytes);

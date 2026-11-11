@@ -86,8 +86,10 @@ ProgressiveWindowResult shape_progressive_visual_window(
     std::size_t shaping_work_budget_bytes) {
   ProgressiveParagraphAnalysis paragraph;
   analyze_progressive_visual_paragraph(
-      context, options, document_byte_base, paragraph_scratch_budget_bytes,
-      &paragraph);
+      context, options, options != nullptr ? options->direction
+                                           : static_cast<std::uint32_t>(
+                                                 PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO),
+      document_byte_base, paragraph_scratch_budget_bytes, &paragraph);
   auto result = shape_progressive_visual_paragraph_window(
       paragraph, anchor_byte_offset, anchor_affinity, extent_before,
       extent_after, output_budget_bytes, paragraph_scratch_budget_bytes,

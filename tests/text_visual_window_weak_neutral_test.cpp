@@ -109,6 +109,78 @@ Layout create_reduced_context_reference(
   return Layout(plainroot_render_text_layout_create_v7(context, &options));
 }
 
+Layout create_complete_context_reference(
+    plainroot_render_text_context *context, std::string_view paragraph,
+    std::string_view item, std::size_t item_offset, const char *language,
+    std::uint32_t paragraph_direction) {
+  plainroot_render_text_layout_options_v7 options{};
+  options.struct_size = sizeof(options);
+  options.base.struct_size = sizeof(options.base);
+  options.base.base.struct_size = sizeof(options.base.base);
+  options.base.base.utf8 = item.data();
+  options.base.base.utf8_length = static_cast<std::uint32_t>(item.size());
+  options.base.base.font_size = 16.0F;
+  options.base.base.direction = PLAINROOT_RENDER_TEXT_LTR;
+  options.base.base.language = language;
+  options.base.font_weight = 400.0F;
+  options.paragraph_utf8 = paragraph.data();
+  options.paragraph_utf8_length =
+      static_cast<std::uint32_t>(paragraph.size());
+  options.item_offset = static_cast<std::uint32_t>(item_offset);
+  options.paragraph_direction = paragraph_direction;
+  return Layout(plainroot_render_text_layout_create_v7(context, &options));
+}
+
+bool layouts_match(plainroot_render_text_layout *left,
+                  plainroot_render_text_layout *right) {
+  if (left == nullptr || right == nullptr) return false;
+  std::uint32_t left_length = 0;
+  std::uint32_t right_length = 0;
+  const char *left_text = plainroot_render_text_layout_utf8(left, &left_length);
+  const char *right_text = plainroot_render_text_layout_utf8(right, &right_length);
+  if (left_text == nullptr || right_text == nullptr ||
+      left_length != right_length ||
+      std::string_view(left_text, left_length) !=
+          std::string_view(right_text, right_length))
+    return false;
+
+  const std::size_t glyph_count =
+      plainroot_render_text_layout_glyph_count(left);
+  if (glyph_count != plainroot_render_text_layout_glyph_count(right))
+    return false;
+  for (std::size_t index = 0; index < glyph_count; ++index) {
+    plainroot_render_text_glyph_v1 a{};
+    a.struct_size = sizeof(a);
+    plainroot_render_text_glyph_v1 b{};
+    b.struct_size = sizeof(b);
+    if (!plainroot_render_text_layout_glyph_v1(left, index, &a) ||
+        !plainroot_render_text_layout_glyph_v1(right, index, &b) ||
+        a.glyph_id != b.glyph_id || a.cluster != b.cluster ||
+        std::abs(a.x - b.x) >= 0.01F ||
+        std::abs(a.y - b.y) >= 0.01F ||
+        std::abs(a.advance_x - b.advance_x) >= 0.01F ||
+        std::abs(a.advance_y - b.advance_y) >= 0.01F)
+      return false;
+  }
+
+  const std::size_t caret_count =
+      plainroot_render_text_layout_caret_stop_count_v1(left);
+  if (caret_count != plainroot_render_text_layout_caret_stop_count_v1(right))
+    return false;
+  for (std::size_t index = 0; index < caret_count; ++index) {
+    plainroot_render_text_caret_stop_v1 a{};
+    a.struct_size = sizeof(a);
+    plainroot_render_text_caret_stop_v1 b{};
+    b.struct_size = sizeof(b);
+    if (!plainroot_render_text_layout_caret_stop_v1(left, index, &a) ||
+        !plainroot_render_text_layout_caret_stop_v1(right, index, &b) ||
+        a.utf8_offset != b.utf8_offset || a.affinity != b.affinity ||
+        std::abs(a.x - b.x) >= 0.01F)
+      return false;
+  }
+  return true;
+}
+
 bool fragment_matches_reduced_reference(
     plainroot_render_text_context *context, const std::string &paragraph,
     std::size_t digits_start, std::size_t digits_end,
@@ -297,6 +369,96 @@ int main() {
         "viewport includes both digit/neutral and Hebrew visual runs");
   check(fragments_match,
         "visible glyphs match complete-context V7 on the reduced UAX #9 state");
+
+  const std::size_t range_start = digits_end - 6 * 1024;
+  const std::size_t range_end = digits_end;
+  const std::string_view range(paragraph.data() + range_start,
+                               range_end - range_start);
+  plainroot_render_text_visual_paragraph_range_layout_options_v1 range_options{};
+  range_options.struct_size = sizeof(range_options);
+  range_options.document_byte_start = document_base + range_start;
+  range_options.document_byte_end = document_base + range_end;
+  range_options.output_budget_bytes = 1024 * 1024;
+  Layout range_layout(
+      plainroot_render_text_visual_paragraph_create_range_layout_v1(
+          analysis.get(), &range_options));
+  Layout range_reference = create_reduced_context_reference(
+      context.get(), range, "1", std::string("1") + std::string(suffix));
+  check(range_layout != nullptr && range_reference != nullptr &&
+            layouts_match(range_layout.get(), range_reference.get()),
+        "reusable paragraph analysis shapes a bounded logical slice with full weak/neutral context and caret parity");
+
+  plainroot_render_text_visual_paragraph_options_v2 auto_analysis_options{};
+  auto_analysis_options.struct_size = sizeof(auto_analysis_options);
+  auto_analysis_options.base = analysis_options;
+  auto_analysis_options.paragraph_direction =
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO;
+  Paragraph auto_analysis(plainroot_render_text_visual_paragraph_create_v2(
+      context.get(), &auto_analysis_options));
+  plainroot_render_text_visual_paragraph_metrics_v1 auto_metrics{};
+  auto_metrics.struct_size = sizeof(auto_metrics);
+  check(auto_analysis != nullptr &&
+            plainroot_render_text_visual_paragraph_get_metrics_v1(
+                auto_analysis.get(), &auto_metrics) &&
+            auto_metrics.status == PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_OK,
+        "creates reusable analysis with automatic paragraph direction");
+  Layout auto_range_layout(
+      plainroot_render_text_visual_paragraph_create_range_layout_v1(
+          auto_analysis.get(), &range_options));
+  check(range_layout != nullptr && auto_range_layout != nullptr &&
+            layouts_match(range_layout.get(), auto_range_layout.get()),
+        "automatic first-strong LTR analysis matches explicit LTR analysis");
+
+  constexpr std::string_view arabic_beh = "\xd8\xa8";
+  std::string arabic_paragraph;
+  arabic_paragraph.reserve(16 * 1024);
+  for (std::size_t index = 0; index < 8 * 1024; ++index)
+    arabic_paragraph.append(arabic_beh);
+  constexpr std::size_t arabic_range_start = 512;
+  constexpr std::size_t arabic_range_end = 12 * 1024;
+  const std::string_view arabic_range(
+      arabic_paragraph.data() + arabic_range_start,
+      arabic_range_end - arabic_range_start);
+  plainroot_render_text_layout_options_v1 arabic_options{};
+  arabic_options.struct_size = sizeof(arabic_options);
+  arabic_options.utf8 = arabic_paragraph.data();
+  arabic_options.utf8_length =
+      static_cast<std::uint32_t>(arabic_paragraph.size());
+  arabic_options.font_size = 16.0F;
+  arabic_options.direction = PLAINROOT_RENDER_TEXT_LTR;
+  arabic_options.language = "ar";
+  plainroot_render_text_visual_paragraph_options_v2 arabic_analysis_options{};
+  arabic_analysis_options.struct_size = sizeof(arabic_analysis_options);
+  arabic_analysis_options.base.struct_size =
+      sizeof(arabic_analysis_options.base);
+  arabic_analysis_options.base.paragraph = arabic_options;
+  arabic_analysis_options.base.document_byte_base = document_base;
+  arabic_analysis_options.base.scratch_budget_bytes = 8 * 1024 * 1024;
+  arabic_analysis_options.paragraph_direction =
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO;
+  Paragraph arabic_analysis(plainroot_render_text_visual_paragraph_create_v2(
+      context.get(), &arabic_analysis_options));
+  plainroot_render_text_visual_paragraph_range_layout_options_v1 arabic_range_options{};
+  arabic_range_options.struct_size = sizeof(arabic_range_options);
+  arabic_range_options.document_byte_start =
+      document_base + arabic_range_start;
+  arabic_range_options.document_byte_end = document_base + arabic_range_end;
+  arabic_range_options.output_budget_bytes = 2 * 1024 * 1024;
+  Layout arabic_range_layout(
+      plainroot_render_text_visual_paragraph_create_range_layout_v1(
+          arabic_analysis.get(), &arabic_range_options));
+  Layout arabic_reference = create_complete_context_reference(
+      context.get(), arabic_paragraph, arabic_range, arabic_range_start, "ar",
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO);
+  check(arabic_range_layout != nullptr && arabic_reference != nullptr &&
+            layouts_match(arabic_range_layout.get(), arabic_reference.get()),
+        "automatic RTL analysis preserves Arabic joining and caret parity across a bounded range");
+  arabic_range_options.document_byte_start += 1;
+  Layout invalid_grapheme_range(
+      plainroot_render_text_visual_paragraph_create_range_layout_v1(
+          arabic_analysis.get(), &arabic_range_options));
+  check(invalid_grapheme_range == nullptr,
+        "range layout rejects endpoints inside a UTF-8 grapheme");
 
   std::cout << std::fixed << std::setprecision(3)
             << "weak_neutral_bytes=" << paragraph.size()

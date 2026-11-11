@@ -180,6 +180,11 @@ typedef struct plainroot_render_text_layout_options_v5 {
 
 #define PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 (160u * 1024u)
 
+/* Maximum logical source range accepted by the reusable paragraph range
+ * layout API. The paragraph itself may be larger, subject to its analysis
+ * scratch budget. */
+#define PLAINROOT_RENDER_TEXT_VISUAL_PARAGRAPH_RANGE_MAX_BYTES_V1 (64u * 1024u)
+
 /* Complete paragraphs have their own larger bound because the renderer
  * resolves bidi across the whole paragraph while retaining only the requested
  * item. This does not change the V5/V6 partial-context limit above. */
@@ -295,6 +300,16 @@ typedef struct plainroot_render_text_visual_paragraph_options_v1 {
   uint64_t scratch_budget_bytes;
 } plainroot_render_text_visual_paragraph_options_v1;
 
+/* V2 separates the paragraph's AUTO/LTR/RTL base direction from the shaping
+ * options' required fallback direction. This preserves first-strong paragraph
+ * resolution while keeping the shaping contract explicit. */
+typedef struct plainroot_render_text_visual_paragraph_options_v2 {
+  uint32_t struct_size;
+  plainroot_render_text_visual_paragraph_options_v1 base;
+  uint32_t paragraph_direction;
+  uint32_t reserved;
+} plainroot_render_text_visual_paragraph_options_v2;
+
 typedef struct plainroot_render_text_visual_paragraph_metrics_v1 {
   uint32_t struct_size;
   uint32_t status;
@@ -323,6 +338,20 @@ typedef struct plainroot_render_text_visual_paragraph_window_options_v1 {
   uint64_t paragraph_scratch_budget_bytes;
   uint64_t shaping_work_budget_bytes;
 } plainroot_render_text_visual_paragraph_window_options_v1;
+
+/* Shape a bounded logical byte range from a reusable paragraph analysis.
+ * document_byte_start/end are absolute offsets in the paragraph's document
+ * coordinate space and must fall on grapheme boundaries. The returned normal
+ * text layout owns the range text and exposes ordinary glyph and caret APIs.
+ * output_budget_bytes bounds the modeled retained layout output; it does not
+ * include allocator or shaper transient overhead. */
+typedef struct plainroot_render_text_visual_paragraph_range_layout_options_v1 {
+  uint32_t struct_size;
+  uint32_t reserved;
+  uint64_t document_byte_start;
+  uint64_t document_byte_end;
+  uint64_t output_budget_bytes;
+} plainroot_render_text_visual_paragraph_range_layout_options_v1;
 
 /* A bounded visual viewport over one complete logical paragraph. The input
  * bytes remain caller-owned for the call. The renderer resolves paragraph
@@ -591,6 +620,10 @@ PLAINROOT_RENDER_API plainroot_render_text_visual_paragraph_v1 *
 plainroot_render_text_visual_paragraph_create_v1(
     const plainroot_render_text_context *context,
     const plainroot_render_text_visual_paragraph_options_v1 *options);
+PLAINROOT_RENDER_API plainroot_render_text_visual_paragraph_v1 *
+plainroot_render_text_visual_paragraph_create_v2(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_visual_paragraph_options_v2 *options);
 PLAINROOT_RENDER_API void plainroot_render_text_visual_paragraph_destroy_v1(
     plainroot_render_text_visual_paragraph_v1 *paragraph);
 PLAINROOT_RENDER_API int
@@ -601,6 +634,10 @@ PLAINROOT_RENDER_API plainroot_render_text_visual_window_v1 *
 plainroot_render_text_visual_paragraph_create_window_v1(
     const plainroot_render_text_visual_paragraph_v1 *paragraph,
     const plainroot_render_text_visual_paragraph_window_options_v1 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_visual_paragraph_create_range_layout_v1(
+    const plainroot_render_text_visual_paragraph_v1 *paragraph,
+    const plainroot_render_text_visual_paragraph_range_layout_options_v1 *options);
 
 /* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
  * explicit line feeds, then resolve visual fragment order with the Unicode

@@ -1,7 +1,7 @@
 project(
   'plainroot-render',
   'cpp',
-  version: '0.12.0',
+  version: '0.13.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -28,6 +28,7 @@ render_library = library(
   'src/text_paragraph.cpp',
   'src/text_visual_window_api.cpp',
   'src/text_visual_paragraph_api.cpp',
+  'src/text_visual_paragraph_layout_api.cpp',
   'src/text_window_analysis.cpp',
   'src/text_window_shaping.cpp',
   'src/text_window_progressive_candidate.cpp',
