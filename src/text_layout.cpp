@@ -2,6 +2,7 @@
 
 #include "text_internal.hpp"
 #include "text_font_fallback.hpp"
+#include "text_layout_internal.hpp"
 
 #include <fribidi.h>
 #include <hb-ot.h>
@@ -999,6 +1000,38 @@ const char* plainroot_render_text_layout_utf8(
 }
 
 }  // extern "C"
+
+namespace plainroot::render::detail {
+
+plainroot_render_text_layout* create_bidi_context_layout(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v2* options,
+    const char* bidi_context_utf8, std::uint32_t bidi_context_utf8_length,
+    std::uint32_t item_offset, std::uint32_t paragraph_direction) {
+  if (context == nullptr || options == nullptr ||
+      options->struct_size != sizeof(*options))
+    return nullptr;
+  try {
+    plainroot_render_text_context weighted;
+    weighted.fonts.reserve(context->fonts.size());
+    for (const auto& font : context->fonts)
+      weighted.fonts.push_back(
+          plainroot_render_text_font_with_weight(font, options->font_weight));
+    auto* layout = create_text_layout_with_context_v1(
+        &weighted, &options->base, bidi_context_utf8,
+        bidi_context_utf8_length, item_offset, true, paragraph_direction);
+    if (layout == nullptr) return nullptr;
+    if (!apply_text_layout_options_v2(layout, options)) {
+      plainroot_render_text_layout_destroy(layout);
+      return nullptr;
+    }
+    return layout;
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+}  // namespace plainroot::render::detail
 
 plainroot_render_text_layout *
 plainroot_render_text_layout_create_uniform_bidi_context_internal(

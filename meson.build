@@ -22,6 +22,7 @@ render_library = library(
   'src/render.cpp',
   'src/text.cpp',
   'src/text_layout.cpp',
+  'src/text_layout_bidi_context_api.cpp',
   'src/text_layout_ascii_summary.cpp',
   'src/text_layout_uniform_summary.cpp',
   'src/text_caret.cpp',

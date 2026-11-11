@@ -388,6 +388,51 @@ int main() {
             layouts_match(range_layout.get(), range_reference.get()),
         "reusable paragraph analysis shapes a bounded logical slice with full weak/neutral context and caret parity");
 
+  const std::size_t mixed_range_start = digits_end - 8 * 1024;
+  const std::size_t mixed_range_end = paragraph.size();
+  const std::string_view mixed_range(
+      paragraph.data() + mixed_range_start,
+      mixed_range_end - mixed_range_start);
+  plainroot_render_text_visual_paragraph_range_layout_options_v1
+      mixed_range_options{};
+  mixed_range_options.struct_size = sizeof(mixed_range_options);
+  mixed_range_options.document_byte_start =
+      document_base + mixed_range_start;
+  mixed_range_options.document_byte_end = document_base + mixed_range_end;
+  mixed_range_options.output_budget_bytes = 1024 * 1024;
+  Layout full_mixed_range(
+      plainroot_render_text_visual_paragraph_create_range_layout_v1(
+          analysis.get(), &mixed_range_options));
+
+  const std::string bounded_bidi_context =
+      std::string("A") + std::string(alef) + "1" +
+      std::string(mixed_range);
+  plainroot_render_text_layout_options_v8 bidi_context_options{};
+  bidi_context_options.struct_size = sizeof(bidi_context_options);
+  bidi_context_options.base.struct_size = sizeof(bidi_context_options.base);
+  bidi_context_options.base.base.struct_size =
+      sizeof(bidi_context_options.base.base);
+  bidi_context_options.base.base.utf8 = mixed_range.data();
+  bidi_context_options.base.base.utf8_length =
+      static_cast<std::uint32_t>(mixed_range.size());
+  bidi_context_options.base.base.font_size = 16.0F;
+  bidi_context_options.base.base.direction = PLAINROOT_RENDER_TEXT_LTR;
+  bidi_context_options.base.base.language = "he";
+  bidi_context_options.base.font_weight = 400.0F;
+  bidi_context_options.bidi_context_utf8 = bounded_bidi_context.data();
+  bidi_context_options.bidi_context_utf8_length =
+      static_cast<std::uint32_t>(bounded_bidi_context.size());
+  bidi_context_options.item_offset = 4;
+  bidi_context_options.paragraph_direction =
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR;
+  Layout bounded_context_layout(
+      plainroot_render_text_layout_create_v8(context.get(),
+                                             &bidi_context_options));
+  check(full_mixed_range != nullptr && bounded_context_layout != nullptr &&
+            layouts_match(full_mixed_range.get(),
+                          bounded_context_layout.get()),
+        "bounded bidi context preserves the supplied weak/neutral boundary state");
+
   plainroot_render_text_visual_paragraph_options_v2 auto_analysis_options{};
   auto_analysis_options.struct_size = sizeof(auto_analysis_options);
   auto_analysis_options.base = analysis_options;

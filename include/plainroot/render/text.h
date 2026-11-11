@@ -226,6 +226,24 @@ typedef struct plainroot_render_text_layout_options_v7 {
   uint32_t paragraph_direction;
 } plainroot_render_text_layout_options_v7;
 
+/* V8 resolves bidi using a bounded context window around the item. The window
+ * is treated as a paragraph with the supplied base direction; it may omit
+ * earlier or later source text. This improves window layout when the relevant
+ * bidi state is present in the supplied context, but does not claim full
+ * paragraph equivalence when required UAX #9 state lies outside it. For exact
+ * whole-paragraph resolution use V7 when the complete paragraph fits its
+ * bound. The returned layout retains only base.base.utf8. */
+typedef struct plainroot_render_text_layout_options_v8 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v2 base;
+  const char* bidi_context_utf8;
+  uint32_t bidi_context_utf8_length;
+  uint32_t item_offset;
+  uint32_t paragraph_direction;
+} plainroot_render_text_layout_options_v8;
+
+#define PLAINROOT_RENDER_TEXT_BIDI_CONTEXT_MAX_BYTES_V1 (160u * 1024u)
+
 /* Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
@@ -555,6 +573,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout*
 plainroot_render_text_layout_create_v7(
     const plainroot_render_text_context* context,
     const plainroot_render_text_layout_options_v7* options);
+PLAINROOT_RENDER_API plainroot_render_text_layout*
+plainroot_render_text_layout_create_v8(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v8* options);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(
