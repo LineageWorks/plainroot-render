@@ -9,7 +9,7 @@
 
 namespace plainroot::render::prototype::detail {
 
-enum class BidiSourceReadStatus { ok, source_changed, io_error };
+enum class BidiSourceReadStatus { ok, cancelled, source_changed, io_error };
 
 using BidiSourceReadAt = BidiSourceReadStatus (*)(void *user_data,
                                                   std::uint32_t byte_offset,
@@ -19,7 +19,9 @@ using BidiSourceReadAt = BidiSourceReadStatus (*)(void *user_data,
 
 /* Immutable byte source for a single logical paragraph. The caller guarantees
  * that identity and revision describe the exact bytes returned by read_at and
- * keeps user_data valid while an analysis or query is running. */
+ * keeps user_data valid while an analysis or query is running. A read callback
+ * may return cancelled to stop an analysis at its next source read; scanner
+ * processing between reads is bounded by the 64 KiB input buffer. */
 struct BidiParagraphSource final {
   void *user_data = nullptr;
   BidiSourceReadAt read_at = nullptr;

@@ -14,6 +14,8 @@ BidiExplicitWindowStatus map_read_status(BidiSourceReadStatus status) {
   switch (status) {
   case BidiSourceReadStatus::ok:
     return BidiExplicitWindowStatus::ok;
+  case BidiSourceReadStatus::cancelled:
+    return BidiExplicitWindowStatus::cancelled;
   case BidiSourceReadStatus::source_changed:
     return BidiExplicitWindowStatus::source_changed;
   case BidiSourceReadStatus::io_error:

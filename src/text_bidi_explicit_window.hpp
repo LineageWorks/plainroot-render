@@ -25,6 +25,7 @@ enum class BidiExplicitWindowStatus {
   unsupported_embedding_levels,
   resource_limit,
   source_read_failed,
+  cancelled,
   source_changed,
   stale_source,
 };
