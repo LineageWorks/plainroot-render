@@ -170,6 +170,18 @@ text_visual_window_long_paragraph_tests = executable(
 test('render bounded windows in long mixed-script paragraphs',
      text_visual_window_long_paragraph_tests)
 
+text_visual_window_weak_neutral_tests = executable(
+  'plainroot-render-text-visual-window-weak-neutral-tests',
+  'tests/text_visual_window_weak_neutral_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render weak and neutral context beyond the complete-paragraph bound',
+     text_visual_window_weak_neutral_tests,
+     timeout: 120)
+
 if get_option('build_text_benchmark')
   executable(
     'plainroot-render-text-benchmark',
