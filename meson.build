@@ -138,6 +138,17 @@ text_uniform_summary_tests = executable(
 test('render cached uniform Unicode paragraph summary windows',
      text_uniform_summary_tests)
 
+text_uniform_bidi_context_tests = executable(
+  'plainroot-render-text-uniform-bidi-context-tests',
+  'tests/text_uniform_bidi_context_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render uniform-summary windows with bidi context',
+     text_uniform_bidi_context_tests)
+
 text_visual_window_tests = executable(
   'plainroot-render-text-visual-window-tests',
   'tests/text_visual_window_test.cpp',

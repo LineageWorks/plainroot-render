@@ -255,10 +255,14 @@ plainroot_render_text_layout *plainroot_render_text_layout_create_v5(
     auto layout_options = options->base.base;
     layout_options.base.direction = options->base.paragraph_summary.direction;
     layout_options.base.script_tag = options->base.paragraph_summary.script_tag;
-    return plainroot_render_text_layout_create_shaped_context_internal(
+    const uint32_t paragraph_direction =
+        options->base.paragraph_summary.direction == PLAINROOT_RENDER_TEXT_RTL
+            ? PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL
+            : PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR;
+    return plainroot_render_text_layout_create_uniform_bidi_context_internal(
         context->fonts[selected_font], &layout_options,
         options->shaping_context_utf8, options->shaping_context_utf8_length,
-        options->shaping_context_item_offset);
+        options->shaping_context_item_offset, paragraph_direction);
   } catch (...) {
     return nullptr;
   }

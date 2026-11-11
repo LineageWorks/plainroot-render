@@ -147,10 +147,12 @@ typedef struct plainroot_render_text_uniform_paragraph_summary_v1 {
 
 #define PLAINROOT_RENDER_TEXT_UNIFORM_PARAGRAPH_SUMMARY_V1 1u
 
-/* V4 uses the cached paragraph direction, script, and scalar set to shape a
- * bounded slice with one face that covers the whole paragraph. Mixed-direction
- * or mixed-script paragraphs require a richer paragraph index and are
- * rejected by this contract. */
+/* V4 uses cached paragraph direction, script, and scalar facts to shape a
+ * bounded slice with one face that covers the paragraph. Bidi resolution is
+ * performed on the supplied slice, so weak-type sequences or bracket pairs
+ * split at its boundaries can differ from full-paragraph layout. Use V5 with
+ * sufficient context or V7 with the complete paragraph for paragraph-aware
+ * bidi layout. Mixed-direction or mixed-script summaries are rejected. */
 typedef struct plainroot_render_text_layout_options_v4 {
   uint32_t struct_size;
   plainroot_render_text_layout_options_v2 base;
@@ -159,11 +161,15 @@ typedef struct plainroot_render_text_layout_options_v4 {
 
 /* V5 additionally provides bounded UTF-8 context around the item in base.
  * shaping_context_utf8 contains prefix + item + suffix, and
- * shaping_context_item_offset points to the exact item bytes. HarfBuzz shapes
- * only the item while using adjacent context for script shaping. The returned
- * layout owns only base.base.base.utf8 and has clusters relative to that item.
- * The context must be from the same paragraph revision and agree with its
- * uniform summary. */
+ * shaping_context_item_offset points to the exact item bytes. FriBidi resolves
+ * bidi in that context using the summary direction, while HarfBuzz shapes only
+ * the item using adjacent script context. The returned layout owns only
+ * base.base.base.utf8 and has clusters relative to that item. Context must be
+ * from the same paragraph revision and agree with its uniform summary. For
+ * exact parity, it must contain every bidi-sensitive sequence affecting the
+ * item; a pair or sequence crossing the context boundary can still differ
+ * from full-paragraph layout. Use V7 with the complete paragraph when that
+ * context cannot be guaranteed. */
 typedef struct plainroot_render_text_layout_options_v5 {
   uint32_t struct_size;
   plainroot_render_text_layout_options_v4 base;

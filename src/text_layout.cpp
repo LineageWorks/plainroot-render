@@ -996,6 +996,43 @@ const char* plainroot_render_text_layout_utf8(
 }  // extern "C"
 
 plainroot_render_text_layout *
+plainroot_render_text_layout_create_uniform_bidi_context_internal(
+    const std::shared_ptr<const plainroot_render_text_font_data> &font,
+    const plainroot_render_text_layout_options_v2 *options,
+    const char *context_utf8, uint32_t context_utf8_length,
+    uint32_t item_offset, uint32_t paragraph_direction) {
+  if (font == nullptr || options == nullptr || context_utf8 == nullptr ||
+      context_utf8_length == 0 ||
+      context_utf8_length > PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1 ||
+      options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      options->base.utf8 == nullptr || item_offset > context_utf8_length ||
+      options->base.utf8_length > context_utf8_length - item_offset ||
+      std::memcmp(context_utf8 + item_offset, options->base.utf8,
+                  options->base.utf8_length) != 0 ||
+      !valid_shaping_context(context_utf8, context_utf8_length) ||
+      paragraph_direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO ||
+      paragraph_direction > PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL)
+    return nullptr;
+  try {
+    plainroot_render_text_context single_font_context;
+    single_font_context.fonts.push_back(font);
+    auto *layout = create_text_layout_with_context_v1(
+        &single_font_context, &options->base, context_utf8,
+        context_utf8_length, item_offset, true, paragraph_direction);
+    if (layout == nullptr)
+      return nullptr;
+    if (!apply_text_layout_options_v2(layout, options)) {
+      plainroot_render_text_layout_destroy(layout);
+      return nullptr;
+    }
+    return layout;
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+plainroot_render_text_layout *
 plainroot_render_text_layout_create_shaped_context_internal(
     const std::shared_ptr<const plainroot_render_text_font_data> &font,
     const plainroot_render_text_layout_options_v2 *options,
