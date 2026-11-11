@@ -21,6 +21,7 @@ enum class BidiExplicitWindowStatus {
   invalid_utf8,
   paragraph_separator,
   unsupported_fsi,
+  unsupported_isolates,
   resource_limit,
 };
 
@@ -30,6 +31,7 @@ struct BidiExplicitWindowItem final {
   std::uint8_t explicit_level = 0;
   std::int8_t original_bidi_type = 0;
   std::int8_t explicit_bidi_type = 0;
+  std::int8_t weak_bidi_type = 0;
   bool removed_from_implicit = false;
 };
 

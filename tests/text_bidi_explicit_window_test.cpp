@@ -1,4 +1,5 @@
 #include "text_bidi_explicit_window.hpp"
+#include "text_bidi_weak_window.hpp"
 
 #include <plainroot/render/text.h>
 
@@ -8,6 +9,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +22,7 @@ using plainroot::render::prototype::BidiExplicitIndex;
 using plainroot::render::prototype::BidiExplicitWindowStatus;
 using plainroot::render::prototype::build_bidi_explicit_index;
 using plainroot::render::prototype::resolve_bidi_explicit_window;
+using plainroot::render::prototype::resolve_bidi_weak_types_window;
 
 int failures = 0;
 
@@ -355,6 +358,21 @@ void large_source_retains_only_the_requested_window() {
   check(output.retained_capacity_bytes < source_size / 8,
         "retained analysis storage stays well below the source size");
 
+  BidiExplicitWindow weak_output;
+  const auto weak_status = resolve_bidi_weak_types_window(
+      source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+      source_size - window_size, window_size, &weak_output);
+  check(weak_status == BidiExplicitWindowStatus::ok,
+        "weak bidi pass handles a large borrowed paragraph");
+  if (weak_status == BidiExplicitWindowStatus::ok) {
+    check(weak_output.items.size() == window_size,
+          "large weak bidi pass retains only the requested window");
+    check(weak_output.source_bytes_scanned == source_size * 2,
+          "weak bidi pass reports its explicit and weak paragraph scans");
+    check(weak_output.retained_capacity_bytes < source_size / 8,
+          "large weak bidi result capacity stays bounded by the window");
+  }
+
   BidiExplicitIndex index;
   const auto index_status = build_bidi_explicit_index(
       source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, &index);
@@ -392,6 +410,93 @@ void large_source_retains_only_the_requested_window() {
         "checkpointed tail viewport returns only visible code points");
 }
 
+void weak_types_resolve_rules_one_through_seven() {
+  // W1 NSM inheritance, W2 EN after AL, W3 AL -> R, W4 separator between
+  // ENs, W5 ET adjacent to EN, W6 remaining ET -> ON, and W7 EN after L.
+  const std::u16string fixture = u"A\u0301 1.2 \u0627 3 $$4 $A2";
+  const std::string paragraph = utf8(fixture);
+  BidiExplicitWindow result;
+  check(resolve_bidi_weak_types_window(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            paragraph.size(), &result) == BidiExplicitWindowStatus::ok,
+        "weak bidi pass resolves a paragraph without isolates");
+  check(result.items.size() == fixture.size(),
+        "weak bidi pass retains one item per requested code point");
+  constexpr std::int8_t expected[] = {
+      U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,       U_WHITE_SPACE_NEUTRAL,
+      U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,
+      U_WHITE_SPACE_NEUTRAL, U_RIGHT_TO_LEFT,       U_WHITE_SPACE_NEUTRAL,
+      U_ARABIC_NUMBER,       U_WHITE_SPACE_NEUTRAL, U_OTHER_NEUTRAL,
+      U_OTHER_NEUTRAL,       U_ARABIC_NUMBER,       U_WHITE_SPACE_NEUTRAL,
+      U_OTHER_NEUTRAL,       U_LEFT_TO_RIGHT,       U_LEFT_TO_RIGHT,
+  };
+  check(result.items.size() == std::size(expected),
+        "weak bidi fixture provides one expected class per code point");
+  if (result.items.size() == std::size(expected)) {
+    for (std::size_t i = 0; i < std::size(expected); ++i) {
+      check(result.items[i].weak_bidi_type == expected[i],
+            "weak bidi class matches W1-W7 fixture expectation");
+    }
+  }
+
+  // The requested slice starts at '1' after A + combining acute + space.
+  BidiExplicitWindow slice;
+  check(resolve_bidi_weak_types_window(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 4, 3,
+            &slice) == BidiExplicitWindowStatus::ok,
+        "weak bidi pass can return a bounded subwindow");
+  check(slice.items.size() == 3,
+        "weak bidi subwindow retains only its requested code points");
+  if (slice.items.size() == 3)
+    for (const auto& item : slice.items)
+      check(item.weak_bidi_type == U_LEFT_TO_RIGHT,
+            "bounded result retains context-resolved weak classes");
+
+  const std::string separator_fixture = utf8(u"\u05d0 1.2");
+  BidiExplicitWindow separator_result;
+  check(resolve_bidi_weak_types_window(
+            separator_fixture, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            separator_fixture.size(),
+            &separator_result) == BidiExplicitWindowStatus::ok,
+        "weak bidi pass resolves separators in an RTL strong context");
+  constexpr std::int8_t separator_expected[] = {
+      U_RIGHT_TO_LEFT, U_WHITE_SPACE_NEUTRAL, U_EUROPEAN_NUMBER,
+      U_EUROPEAN_NUMBER, U_EUROPEAN_NUMBER};
+  check(separator_result.items.size() == std::size(separator_expected),
+        "separator fixture returns all code points");
+  if (separator_result.items.size() == std::size(separator_expected))
+    for (std::size_t i = 0; i < std::size(separator_expected); ++i)
+      check(separator_result.items[i].weak_bidi_type == separator_expected[i],
+            "W4 resolves a separator between European numbers");
+
+  const std::string terminator_fixture = utf8(u"\u05d0 $5");
+  BidiExplicitWindow terminator_result;
+  check(resolve_bidi_weak_types_window(
+            terminator_fixture, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            0, terminator_fixture.size(),
+            &terminator_result) == BidiExplicitWindowStatus::ok,
+        "weak bidi pass resolves European terminators in RTL context");
+  constexpr std::int8_t terminator_expected[] = {
+      U_RIGHT_TO_LEFT, U_WHITE_SPACE_NEUTRAL, U_EUROPEAN_NUMBER,
+      U_EUROPEAN_NUMBER};
+  check(terminator_result.items.size() == std::size(terminator_expected),
+        "terminator fixture returns all code points");
+  if (terminator_result.items.size() == std::size(terminator_expected))
+    for (std::size_t i = 0; i < std::size(terminator_expected); ++i)
+      check(terminator_result.items[i].weak_bidi_type == terminator_expected[i],
+            "W5 resolves terminators adjacent to European numbers");
+
+  BidiExplicitWindow isolate;
+  const std::string isolated = "\xe2\x81\xa7x\xe2\x81\xa9";
+  check(resolve_bidi_weak_types_window(
+            isolated, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            isolated.size(),
+            &isolate) == BidiExplicitWindowStatus::unsupported_isolates,
+        "weak bidi pass rejects isolates pending isolating run sequences");
+  check(isolate.items.empty(),
+        "unsupported isolate result does not expose partial weak classes");
+}
+
 }  // namespace
 
 int main() {
@@ -399,5 +504,6 @@ int main() {
   rejects_unsupported_and_invalid_inputs();
   checkpoints_preserve_open_override_state();
   large_source_retains_only_the_requested_window();
+  weak_types_resolve_rules_one_through_seven();
   return failures == 0 ? 0 : 1;
 }
