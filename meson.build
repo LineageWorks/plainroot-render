@@ -184,6 +184,18 @@ test('render weak and neutral context beyond the complete-paragraph bound',
      text_visual_window_weak_neutral_tests,
      timeout: 120)
 
+text_bidi_explicit_window_tests = executable(
+  'plainroot-render-text-bidi-explicit-window-tests',
+  'src/text_bidi_explicit_window.cpp',
+  'tests/text_bidi_explicit_window_test.cpp',
+  dependencies: declare_dependency(
+    include_directories: include_directories('include', 'src'),
+    dependencies: [icu_dep, icu_uc_dep],
+  ),
+)
+test('bounded explicit bidi analysis windows', text_bidi_explicit_window_tests,
+     timeout: 120)
+
 if get_option('build_text_benchmark')
   executable(
     'plainroot-render-text-benchmark',
