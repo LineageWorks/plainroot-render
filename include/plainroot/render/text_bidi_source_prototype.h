@@ -172,29 +172,33 @@ typedef struct plainroot_render_text_bidi_source_layout_options_v1 {
   uint64_t output_budget_bytes;
 } plainroot_render_text_bidi_source_layout_options_v1;
 
-#define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_LAYOUT_MAX_OUTPUT_BYTES_V1 \
+#define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_LAYOUT_MAX_OUTPUT_BYTES_V1           \
   (16u * 1024u * 1024u)
 
 /* This API is an opt-in prototype. identity and revision must be nonzero.
- * Analysis creation builds the complete index synchronously; call it and
- * resolve windows from a worker when the source may be large. It currently
- * rejects isolates and paragraphs that change embedding levels. A successful
- * window includes the implemented explicit, weak, neutral, and implicit
- * passes. Callers must inspect n0_status because paired-bracket processing
- * can be skipped when its bounded index reaches a limit. Each resolved window
- * exposes directional runs in visual order for that window. Run byte ranges
- * use paragraph coordinates. This does not shape text or provide cross-window
- * visual positions. Keep source bytes
- * immutable and source callbacks serialized for the lifetime of an analysis.
- * The current implementation accepts paragraphs
- * up to INT32_MAX bytes and retains only a bounded window plus sparse index.
- * Capacity metrics exclude allocator metadata and callback-owned storage. */
+ * Analysis creation runs synchronously; call it and resolve windows from a
+ * worker when the source may be large. Supported paragraphs use the streaming
+ * sparse index. If that path encounters isolates, changed embedding levels, or
+ * incomplete paired-bracket metadata, paragraphs up to 256 KiB use a bounded
+ * full-paragraph fallback through the renderer's existing bidi resolver.
+ * Larger unsupported paragraphs report a resource or unsupported status for
+ * caller fallback. Successful windows expose directional runs in visual order
+ * for the requested window. Run byte ranges use paragraph coordinates. This
+ * does not shape text or provide
+ * cross-window visual positions. Full-paragraph fallback windows may report
+ * zero per-item diagnostics while still returning complete visual runs. Keep
+ * source bytes immutable and source callbacks serialized for the lifetime of an
+ * analysis. The streaming path accepts paragraphs up to INT32_MAX bytes;
+ * the full-paragraph fallback is capped at 256 KiB. Capacity metrics include
+ * retained caller-owned buffers but exclude allocator metadata and
+ * callback-owned storage. */
 PLAINROOT_RENDER_API plainroot_render_text_bidi_source_analysis_v1 *
 plainroot_render_text_bidi_source_analysis_create_v1(
     const plainroot_render_text_bidi_source_options_v1 *options);
 PLAINROOT_RENDER_API void plainroot_render_text_bidi_source_analysis_destroy_v1(
     plainroot_render_text_bidi_source_analysis_v1 *analysis);
-PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+PLAINROOT_RENDER_API int
+plainroot_render_text_bidi_source_analysis_get_metrics_v1(
     const plainroot_render_text_bidi_source_analysis_v1 *analysis,
     plainroot_render_text_bidi_source_metrics_v1 *metrics);
 PLAINROOT_RENDER_API plainroot_render_text_bidi_source_window_v1 *

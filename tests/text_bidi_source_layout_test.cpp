@@ -10,6 +10,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -40,33 +41,37 @@ struct LayoutDeleter {
 using Context = std::unique_ptr<plainroot_render_text_context, ContextDeleter>;
 using Analysis = std::unique_ptr<plainroot_render_text_bidi_source_analysis_v1,
                                  AnalysisDeleter>;
-using Window = std::unique_ptr<plainroot_render_text_bidi_source_window_v1,
-                                WindowDeleter>;
+using Window =
+    std::unique_ptr<plainroot_render_text_bidi_source_window_v1, WindowDeleter>;
 using Layout = std::unique_ptr<plainroot_render_text_layout, LayoutDeleter>;
 
 int failures = 0;
 
-void check(bool condition, const char* description) {
-  if (condition) return;
+void check(bool condition, const char *description) {
+  if (condition)
+    return;
   std::cerr << "FAIL: " << description << '\n';
   ++failures;
 }
 
 std::vector<char> load_font() {
   std::vector<std::string> paths;
-  if (const char* configured = std::getenv("PLAINROOT_RENDER_TEST_FONT"))
+  if (const char *configured = std::getenv("PLAINROOT_RENDER_TEST_FONT"))
     paths.emplace_back(configured);
-  paths.insert(paths.end(), {
-      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-      "/usr/share/fonts/TTF/DejaVuSans.ttf",
-      "/usr/local/share/fonts/DejaVuSans.ttf",
-  });
-  for (const auto& path : paths) {
+  paths.insert(paths.end(),
+               {
+                   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                   "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                   "/usr/local/share/fonts/DejaVuSans.ttf",
+               });
+  for (const auto &path : paths) {
     std::ifstream input(path, std::ios::binary);
-    if (!input) continue;
+    if (!input)
+      continue;
     std::vector<char> bytes{std::istreambuf_iterator<char>(input),
                             std::istreambuf_iterator<char>()};
-    if (!bytes.empty()) return bytes;
+    if (!bytes.empty())
+      return bytes;
   }
   return {};
 }
@@ -76,6 +81,7 @@ struct Source {
   std::size_t max_read = 7;
   std::uint64_t identity = 19;
   std::uint64_t revision = 4;
+  std::uint64_t bytes_read_total = 0;
 };
 
 std::uint32_t read_at(void* user_data, std::uint64_t identity,
@@ -94,6 +100,7 @@ std::uint32_t read_at(void* user_data, std::uint64_t identity,
                                     static_cast<std::size_t>(offset)});
   std::memcpy(destination, source->text.data() + offset, amount);
   *bytes_read = amount;
+  source->bytes_read_total += amount;
   return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_OK;
 }
 
@@ -141,7 +148,148 @@ plainroot_render_text_bidi_source_analysis_v1* make_analysis(Source* source) {
   return plainroot_render_text_bidi_source_analysis_create_v1(&options);
 }
 
-}  // namespace
+void check_full_fallback_source_layout(plainroot_render_text_context *context,
+                                       const std::string &paragraph,
+                                       const char *description) {
+  Source source{paragraph};
+  Analysis analysis(make_analysis(&source));
+  check(analysis != nullptr, "creates bounded full-fallback analysis");
+  if (!analysis)
+    return;
+
+  plainroot_render_text_bidi_source_metrics_v1 analysis_metrics{};
+  analysis_metrics.struct_size = sizeof(analysis_metrics);
+  check(plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+            analysis.get(), &analysis_metrics) != 0 &&
+            analysis_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK &&
+            analysis_metrics.n0_status ==
+                PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE &&
+            analysis_metrics.source_bytes_scanned >= paragraph.size() &&
+            analysis_metrics.source_bytes_read == source.bytes_read_total &&
+            analysis_metrics.source_bytes_read > paragraph.size(),
+        description);
+  if (analysis_metrics.status != PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK)
+    return;
+
+  Window window(plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+      analysis.get(), source.identity, source.revision, 0, paragraph.size()));
+  check(window != nullptr, "resolves full-fallback source window");
+  if (!window)
+    return;
+  auto runs = get_runs(window.get());
+  check(!runs.empty(), "full fallback returns visual directional runs");
+
+  auto ordered_ranges = runs;
+  std::sort(ordered_ranges.begin(), ordered_ranges.end(),
+            [](const auto &left, const auto &right) {
+              return left.byte_start < right.byte_start;
+            });
+  std::uint64_t covered = 0;
+  for (const auto &run : ordered_ranges) {
+    check(run.byte_start == covered && run.byte_end > run.byte_start,
+          "fallback visual runs cover the logical source without gaps");
+    covered = run.byte_end;
+  }
+  check(covered == paragraph.size(),
+        "fallback visual runs cover formatting controls and all source bytes");
+
+  constexpr std::uint32_t partial_start = 5;
+  const auto partial_length = static_cast<std::uint32_t>(paragraph.size() - 10);
+  Window partial_window(
+      plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+          analysis.get(), source.identity, source.revision, partial_start,
+          partial_length));
+  check(partial_window != nullptr,
+        "resolves an interior fallback window using paragraph context");
+  if (!partial_window)
+    return;
+  auto partial_runs = get_runs(partial_window.get());
+  auto partial_logical_ranges = partial_runs;
+  std::sort(partial_logical_ranges.begin(), partial_logical_ranges.end(),
+            [](const auto &left, const auto &right) {
+              return left.byte_start < right.byte_start;
+            });
+  std::uint64_t partial_covered = partial_start;
+  for (const auto &run : partial_logical_ranges) {
+    check(run.byte_start == partial_covered && run.byte_end > run.byte_start,
+          "interior fallback runs cover the requested source bytes");
+    partial_covered = run.byte_end;
+  }
+  check(partial_covered == partial_start + partial_length,
+        "interior fallback runs end at the requested source boundary");
+
+  plainroot_render_text_bidi_source_layout_options_v1 source_options{};
+  source_options.struct_size = sizeof(source_options);
+  source_options.base.struct_size = sizeof(source_options.base);
+  source_options.base.base.struct_size = sizeof(source_options.base.base);
+  source_options.base.base.utf8 = paragraph.data();
+  source_options.base.base.utf8_length =
+      static_cast<std::uint32_t>(paragraph.size());
+  source_options.base.base.font_size = 24.0F;
+  source_options.base.base.direction = PLAINROOT_RENDER_TEXT_LTR;
+  source_options.base.base.language = "ar";
+  source_options.base.font_weight = 400.0F;
+  source_options.source_window_byte_offset = 0;
+  source_options.visual_runs = runs.data();
+  source_options.visual_run_count = runs.size();
+  source_options.shaping_context_utf8 = paragraph.data();
+  source_options.shaping_context_utf8_length =
+      static_cast<std::uint32_t>(paragraph.size());
+  source_options.output_budget_bytes = 2 * 1024 * 1024;
+  Layout composed(plainroot_render_text_layout_create_bidi_source_window_v1(
+      context, &source_options));
+  check(composed != nullptr,
+        "shapes the full-fallback visual runs through the source layout API");
+  if (!composed)
+    return;
+
+  auto reference_options = source_options.base;
+  Layout reference(
+      plainroot_render_text_layout_create_v2(context, &reference_options));
+  check(reference != nullptr, "creates a full-paragraph layout reference");
+  if (!reference)
+    return;
+
+  plainroot_render_text_metrics_v1 composed_metrics{};
+  composed_metrics.struct_size = sizeof(composed_metrics);
+  plainroot_render_text_metrics_v1 reference_metrics{};
+  reference_metrics.struct_size = sizeof(reference_metrics);
+  check(plainroot_render_text_layout_metrics_v1(composed.get(),
+                                                &composed_metrics) != 0 &&
+            plainroot_render_text_layout_metrics_v1(reference.get(),
+                                                    &reference_metrics) != 0,
+        "queries full-fallback and reference layout metrics");
+  check(std::abs(composed_metrics.advance_x - reference_metrics.advance_x) <
+            0.05F,
+        "full-fallback source layout preserves paragraph advance");
+
+  const auto composed_carets = get_carets(composed.get());
+  const auto reference_carets = get_carets(reference.get());
+  check(composed_carets.size() == reference_carets.size(),
+        "full-fallback source layout preserves the caret count");
+  if (composed_carets.size() == reference_carets.size()) {
+    for (std::size_t index = 0; index < composed_carets.size(); ++index) {
+      const bool equal = std::get<0>(composed_carets[index]) ==
+                             std::get<0>(reference_carets[index]) &&
+                         std::get<1>(composed_carets[index]) ==
+                             std::get<1>(reference_carets[index]) &&
+                         std::abs(std::get<2>(composed_carets[index]) -
+                                  std::get<2>(reference_carets[index])) < 0.05F;
+      if (!equal) {
+        std::cerr << "FAIL: " << description << " caret=" << index
+                  << " composed=(" << std::get<0>(composed_carets[index]) << ','
+                  << std::get<1>(composed_carets[index]) << ','
+                  << std::get<2>(composed_carets[index]) << ") reference=("
+                  << std::get<0>(reference_carets[index]) << ','
+                  << std::get<1>(reference_carets[index]) << ','
+                  << std::get<2>(reference_carets[index]) << ")\n";
+        ++failures;
+      }
+    }
+  }
+}
+
+} // namespace
 
 int main() {
   const auto font = load_source_font();
@@ -271,11 +419,27 @@ int main() {
           "shapes a partial window with paragraph bidi and shaping context");
     if (partial) {
       check(plainroot_render_text_layout_glyph_count(partial.get()) > 0 &&
-                plainroot_render_text_layout_caret_stop_count_v1(partial.get()) >
-                    1,
+                plainroot_render_text_layout_caret_stop_count_v1(
+                    partial.get()) > 1,
             "partial source window exposes glyphs and local carets");
     }
   }
+
+  check_full_fallback_source_layout(
+      context.get(),
+      std::string("left ") + "\xe2\x81\xa8" + "אבג (123)" + "\xe2\x81\xa9" +
+          " right 45",
+      "resolves an FSI isolate using the bounded full fallback");
+  check_full_fallback_source_layout(
+      context.get(),
+      std::string("left ") + "\xe2\x80\xab" + "مرحبا " + "\xe2\x80\xaa" +
+          "abc 123" + "\xe2\x80\xac" + " שלום" + "\xe2\x80\xac" + " tail",
+      "resolves nested embeddings using the bounded full fallback");
+  check_full_fallback_source_layout(
+      context.get(),
+      std::string("left ") + "\xe2\x81\xa7" + "(אבג 123)" + "\xe2\x81\xa9" +
+          " right",
+      "resolves isolate-local brackets using the bounded full fallback");
 
   return failures == 0 ? 0 : 1;
 }

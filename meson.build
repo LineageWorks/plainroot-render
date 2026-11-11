@@ -56,6 +56,7 @@ render_library = library(
   'src/text_bidi_weak_source_scan.cpp',
   'src/text_bidi_weak_source_index.cpp',
   'src/text_bidi_source_order.cpp',
+  'src/text_bidi_source_full_fallback.cpp',
   'src/text_bidi_source_api.cpp',
   dependencies: [harfbuzz_dep, fribidi_dep, icu_dep, icu_uc_dep],
   include_directories: include_directories('include', 'src'),

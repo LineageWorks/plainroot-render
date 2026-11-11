@@ -91,12 +91,17 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
   next.source_identity = source.identity;
   next.source_revision = source.revision;
   next.source_byte_length = source.byte_length;
+  const auto fail_with_metrics = [&](BidiExplicitWindowStatus failure) {
+    result->source_bytes_scanned = next.source_bytes_scanned;
+    result->source_bytes_read = next.source_bytes_read;
+    return failure;
+  };
   std::uint32_t paragraph_level = 0;
   status = choose_paragraph_level(source, direction, &paragraph_level,
                                   &next.source_bytes_scanned,
                                   &next.source_bytes_read);
   if (status != BidiExplicitWindowStatus::ok)
-    return status;
+    return fail_with_metrics(status);
   next.paragraph_level = static_cast<std::uint8_t>(paragraph_level);
 
   const std::size_t maximum_checkpoints =
@@ -110,8 +115,10 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
   std::uint32_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
   BidiUtf8Scanner scanner(source);
   status = scanner.seek(0);
-  if (status != BidiExplicitWindowStatus::ok)
-    return status;
+  if (status != BidiExplicitWindowStatus::ok) {
+    next.source_bytes_read += scanner.source_bytes_read();
+    return fail_with_metrics(status);
+  }
   std::uint32_t offset = 0;
   while (offset < source.byte_length) {
     if (offset >= next_checkpoint_offset) {
@@ -130,11 +137,11 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
     status = scanner.next(&source_start, &source_end, &codepoint, &has_value);
     if (status != BidiExplicitWindowStatus::ok) {
       next.source_bytes_read += scanner.source_bytes_read();
-      return status;
+      return fail_with_metrics(status);
     }
     if (!has_value) {
       next.source_bytes_read += scanner.source_bytes_read();
-      return BidiExplicitWindowStatus::source_read_failed;
+      return fail_with_metrics(BidiExplicitWindowStatus::source_read_failed);
     }
     offset = source_end;
     next.source_bytes_scanned += source_end - source_start;
@@ -151,7 +158,7 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
                                     source_start, source_end, &state, &ignored);
     if (status != BidiExplicitWindowStatus::ok) {
       next.source_bytes_read += scanner.source_bytes_read();
-      return status;
+      return fail_with_metrics(status);
     }
     n0_builder.consume(codepoint, source_start, source_end, state_before, state,
                        ignored);

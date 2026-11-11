@@ -1,12 +1,14 @@
 #include <plainroot/render/text_bidi_source_prototype.h>
 
 #include "text_bidi_source.hpp"
+#include "text_bidi_source_full_fallback.hpp"
 #include "text_bidi_source_order.hpp"
 #include "text_bidi_weak_window.hpp"
 
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <new>
 #include <vector>
@@ -17,6 +19,14 @@ struct plainroot_render_text_bidi_source_analysis_v1 {
   plainroot_render_text_bidi_source_v1 source{};
   plainroot::render::prototype::detail::BidiParagraphSource paragraph{};
   plainroot::render::prototype::BidiWeakIndex index{};
+  std::unique_ptr<
+      plainroot::render::prototype::detail::BidiFullFallbackSourceAnalysis>
+      full_fallback;
+  std::uint64_t fallback_prior_source_bytes_scanned = 0;
+  std::uint64_t fallback_prior_source_bytes_read = 0;
+  std::uint64_t fallback_source_bytes_scanned = 0;
+  std::uint64_t fallback_source_bytes_read = 0;
+  bool fallback_attempted = false;
   plainroot_render_text_bidi_source_status_v1 status =
       PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST;
   plainroot_render_text_bidi_source_n0_status_v1 n0_status =
@@ -37,6 +47,13 @@ struct plainroot_render_text_bidi_source_window_v1 {
 namespace {
 using plainroot::render::prototype::BidiExplicitWindowStatus;
 using plainroot::render::prototype::BidiWeakN0IndexStatus;
+
+std::uint64_t saturated_add(std::uint64_t left,
+                            std::uint64_t right) noexcept {
+  if (right > std::numeric_limits<std::uint64_t>::max() - left)
+    return std::numeric_limits<std::uint64_t>::max();
+  return left + right;
+}
 
 plainroot_render_text_bidi_source_status_v1
 map_status(BidiExplicitWindowStatus status) noexcept {
@@ -191,11 +208,44 @@ plainroot_render_text_bidi_source_analysis_create_v1(
         analysis.get(), read_bridge,
         static_cast<std::uint32_t>(options->source.byte_length),
         options->source.identity, options->source.revision};
-    analysis->status =
-        map_status(plainroot::render::prototype::build_bidi_weak_index(
+    const auto index_status =
+        plainroot::render::prototype::build_bidi_weak_index(
             analysis->paragraph, options->paragraph_direction,
-            &analysis->index));
-    if (analysis->status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK)
+            &analysis->index);
+    const bool incomplete_n0 =
+        index_status == BidiExplicitWindowStatus::ok &&
+        analysis->index.n0_index_status != BidiWeakN0IndexStatus::complete;
+    const bool needs_full_fallback =
+        index_status == BidiExplicitWindowStatus::unsupported_fsi ||
+        index_status == BidiExplicitWindowStatus::unsupported_isolates ||
+        index_status ==
+            BidiExplicitWindowStatus::unsupported_embedding_levels ||
+        incomplete_n0;
+    if (needs_full_fallback) {
+      analysis->fallback_attempted = true;
+      analysis->fallback_prior_source_bytes_scanned =
+          analysis->index.source_bytes_scanned;
+      analysis->fallback_prior_source_bytes_read =
+          analysis->index.source_bytes_read;
+      analysis->index = {};
+      auto full_fallback =
+          std::make_unique<plainroot::render::prototype::detail::
+                               BidiFullFallbackSourceAnalysis>();
+      const auto full_status = full_fallback->build(
+          analysis->paragraph, options->paragraph_direction);
+      analysis->fallback_source_bytes_scanned =
+          full_fallback->source_bytes_scanned();
+      analysis->fallback_source_bytes_read = full_fallback->source_bytes_read();
+      analysis->status = map_status(full_status);
+      if (full_status == BidiExplicitWindowStatus::ok) {
+        analysis->n0_status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE;
+        analysis->full_fallback = std::move(full_fallback);
+      }
+    } else {
+      analysis->status = map_status(index_status);
+    }
+    if (analysis->status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK &&
+        analysis->full_fallback == nullptr)
       analysis->n0_status = map_n0_status(analysis->index.n0_index_status);
     return analysis.release();
   } catch (...) {
@@ -216,14 +266,26 @@ int plainroot_render_text_bidi_source_analysis_get_metrics_v1(
     return 0;
   metrics->status = analysis->status;
   metrics->n0_status = analysis->n0_status;
-  metrics->paragraph_level = analysis->index.paragraph_level;
+  metrics->paragraph_level = analysis->full_fallback != nullptr
+                                 ? analysis->full_fallback->paragraph_level()
+                                 : analysis->index.paragraph_level;
   metrics->source_identity = analysis->source.identity;
   metrics->source_revision = analysis->source.revision;
   metrics->source_byte_length = analysis->source.byte_length;
-  metrics->source_bytes_scanned = analysis->index.source_bytes_scanned;
-  metrics->source_bytes_read = analysis->index.source_bytes_read;
+  metrics->source_bytes_scanned =
+      analysis->fallback_attempted
+          ? saturated_add(analysis->fallback_prior_source_bytes_scanned,
+                          analysis->fallback_source_bytes_scanned)
+          : analysis->index.source_bytes_scanned;
+  metrics->source_bytes_read =
+      analysis->fallback_attempted
+          ? saturated_add(analysis->fallback_prior_source_bytes_read,
+                          analysis->fallback_source_bytes_read)
+          : analysis->index.source_bytes_read;
   metrics->retained_index_capacity_bytes =
-      analysis->index.retained_capacity_bytes;
+      analysis->full_fallback != nullptr
+          ? analysis->full_fallback->retained_capacity_bytes()
+          : analysis->index.retained_capacity_bytes;
   return 1;
 }
 
@@ -260,15 +322,24 @@ plainroot_render_text_bidi_source_analysis_resolve_window_v1(
       window->window.status = BidiExplicitWindowStatus::invalid_request;
       return window.release();
     }
-    window->window.status =
-        plainroot::render::prototype::resolve_bidi_weak_types_window(
-            analysis->index, analysis->paragraph,
-            static_cast<std::uint32_t>(byte_offset),
-            static_cast<std::uint32_t>(byte_length), &window->window);
-    if (window->window.status == BidiExplicitWindowStatus::ok &&
-        !plainroot::render::prototype::detail::build_bidi_source_visual_runs(
-            window->window, analysis->source.byte_length, &window->visual_runs))
-      window->window.status = BidiExplicitWindowStatus::resource_limit;
+    if (analysis->full_fallback != nullptr) {
+      window->window.paragraph_level =
+          analysis->full_fallback->paragraph_level();
+      window->window.status = analysis->full_fallback->resolve_window(
+          static_cast<std::uint32_t>(byte_offset),
+          static_cast<std::uint32_t>(byte_length), &window->visual_runs);
+    } else {
+      window->window.status =
+          plainroot::render::prototype::resolve_bidi_weak_types_window(
+              analysis->index, analysis->paragraph,
+              static_cast<std::uint32_t>(byte_offset),
+              static_cast<std::uint32_t>(byte_length), &window->window);
+      if (window->window.status == BidiExplicitWindowStatus::ok &&
+          !plainroot::render::prototype::detail::build_bidi_source_visual_runs(
+              window->window, analysis->source.byte_length,
+              &window->visual_runs))
+        window->window.status = BidiExplicitWindowStatus::resource_limit;
+    }
     window->window.retained_capacity_bytes +=
         window->visual_runs.capacity() *
         sizeof(plainroot::render::prototype::detail::BidiSourceVisualRun);
