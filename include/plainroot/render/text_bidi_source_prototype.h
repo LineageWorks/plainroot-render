@@ -150,6 +150,31 @@ typedef struct plainroot_render_text_bidi_source_visual_run_v1 {
   uint32_t direction;
 } plainroot_render_text_bidi_source_visual_run_v1;
 
+/* Shape one bounded source window using the visual runs returned by the
+ * source-backed bidi analyzer. The run list must cover the window exactly,
+ * without gaps or overlaps, and every run boundary must be a grapheme
+ * boundary. Runs are supplied in visual left-to-right order. The input UTF-8
+ * stays in logical order and shaping_context_utf8 may provide bounded
+ * same-revision HarfBuzz context around it. The result is an ordinary text
+ * layout with window-relative glyph clusters and caret offsets. This prototype
+ * rejects windows containing source bytes omitted from the run list (for
+ * example, formatting controls removed by the current analyzer); callers can
+ * fall back to ordinary bounded-context shaping in that case. */
+typedef struct plainroot_render_text_bidi_source_layout_options_v1 {
+  uint32_t struct_size;
+  plainroot_render_text_layout_options_v2 base;
+  uint64_t source_window_byte_offset;
+  const plainroot_render_text_bidi_source_visual_run_v1 *visual_runs;
+  size_t visual_run_count;
+  const char *shaping_context_utf8;
+  uint32_t shaping_context_utf8_length;
+  uint32_t shaping_context_item_offset;
+  uint64_t output_budget_bytes;
+} plainroot_render_text_bidi_source_layout_options_v1;
+
+#define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_LAYOUT_MAX_OUTPUT_BYTES_V1 \
+  (16u * 1024u * 1024u)
+
 /* This API is an opt-in prototype. identity and revision must be nonzero.
  * Analysis creation builds the complete index synchronously; call it and
  * resolve windows from a worker when the source may be large. It currently
@@ -192,6 +217,10 @@ PLAINROOT_RENDER_API int
 plainroot_render_text_bidi_source_window_get_visual_run_v1(
     const plainroot_render_text_bidi_source_window_v1 *window, size_t index,
     plainroot_render_text_bidi_source_visual_run_v1 *run);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_bidi_source_window_v1(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_bidi_source_layout_options_v1 *options);
 
 #ifdef __cplusplus
 }

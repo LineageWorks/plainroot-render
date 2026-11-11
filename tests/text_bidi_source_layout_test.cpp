@@ -1,0 +1,281 @@
+#include <plainroot/render/text_bidi_source_prototype.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace {
+
+struct ContextDeleter {
+  void operator()(plainroot_render_text_context* value) const {
+    plainroot_render_text_context_destroy(value);
+  }
+};
+struct AnalysisDeleter {
+  void operator()(plainroot_render_text_bidi_source_analysis_v1* value) const {
+    plainroot_render_text_bidi_source_analysis_destroy_v1(value);
+  }
+};
+struct WindowDeleter {
+  void operator()(plainroot_render_text_bidi_source_window_v1* value) const {
+    plainroot_render_text_bidi_source_window_destroy_v1(value);
+  }
+};
+struct LayoutDeleter {
+  void operator()(plainroot_render_text_layout* value) const {
+    plainroot_render_text_layout_destroy(value);
+  }
+};
+
+using Context = std::unique_ptr<plainroot_render_text_context, ContextDeleter>;
+using Analysis = std::unique_ptr<plainroot_render_text_bidi_source_analysis_v1,
+                                 AnalysisDeleter>;
+using Window = std::unique_ptr<plainroot_render_text_bidi_source_window_v1,
+                                WindowDeleter>;
+using Layout = std::unique_ptr<plainroot_render_text_layout, LayoutDeleter>;
+
+int failures = 0;
+
+void check(bool condition, const char* description) {
+  if (condition) return;
+  std::cerr << "FAIL: " << description << '\n';
+  ++failures;
+}
+
+std::vector<char> load_font() {
+  std::vector<std::string> paths;
+  if (const char* configured = std::getenv("PLAINROOT_RENDER_TEST_FONT"))
+    paths.emplace_back(configured);
+  paths.insert(paths.end(), {
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      "/usr/share/fonts/TTF/DejaVuSans.ttf",
+      "/usr/local/share/fonts/DejaVuSans.ttf",
+  });
+  for (const auto& path : paths) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) continue;
+    std::vector<char> bytes{std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>()};
+    if (!bytes.empty()) return bytes;
+  }
+  return {};
+}
+
+struct Source {
+  std::string_view text;
+  std::size_t max_read = 7;
+  std::uint64_t identity = 19;
+  std::uint64_t revision = 4;
+};
+
+std::uint32_t read_at(void* user_data, std::uint64_t identity,
+                      std::uint64_t revision, std::uint64_t offset,
+                      char* destination, std::size_t requested,
+                      std::size_t* bytes_read) {
+  auto* source = static_cast<Source*>(user_data);
+  if (bytes_read == nullptr) return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR;
+  *bytes_read = 0;
+  if (source == nullptr || destination == nullptr ||
+      identity != source->identity || revision != source->revision ||
+      offset >= source->text.size())
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR;
+  const auto amount = std::min({requested, source->max_read,
+                                source->text.size() -
+                                    static_cast<std::size_t>(offset)});
+  std::memcpy(destination, source->text.data() + offset, amount);
+  *bytes_read = amount;
+  return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_OK;
+}
+
+std::vector<char> load_source_font() { return load_font(); }
+
+std::vector<plainroot_render_text_bidi_source_visual_run_v1> get_runs(
+    const plainroot_render_text_bidi_source_window_v1* window) {
+  const std::size_t count =
+      plainroot_render_text_bidi_source_window_visual_run_count_v1(window);
+  std::vector<plainroot_render_text_bidi_source_visual_run_v1> runs(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    runs[index].struct_size = sizeof(runs[index]);
+    check(plainroot_render_text_bidi_source_window_get_visual_run_v1(
+              window, index, &runs[index]) != 0,
+          "reads source visual run");
+  }
+  return runs;
+}
+
+std::vector<std::tuple<std::uint32_t, std::uint32_t, float>> get_carets(
+    const plainroot_render_text_layout* layout) {
+  std::vector<std::tuple<std::uint32_t, std::uint32_t, float>> carets;
+  const auto count = plainroot_render_text_layout_caret_stop_count_v1(layout);
+  carets.reserve(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    plainroot_render_text_caret_stop_v1 caret{};
+    caret.struct_size = sizeof(caret);
+    check(plainroot_render_text_layout_caret_stop_v1(layout, index, &caret) != 0,
+          "reads composed caret stop");
+    carets.emplace_back(caret.utf8_offset, caret.affinity, caret.x);
+  }
+  return carets;
+}
+
+plainroot_render_text_bidi_source_analysis_v1* make_analysis(Source* source) {
+  plainroot_render_text_bidi_source_options_v1 options{};
+  options.struct_size = sizeof(options);
+  options.source.struct_size = sizeof(options.source);
+  options.source.user_data = source;
+  options.source.read_at = read_at;
+  options.source.byte_length = source->text.size();
+  options.source.identity = source->identity;
+  options.source.revision = source->revision;
+  options.paragraph_direction = PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO;
+  return plainroot_render_text_bidi_source_analysis_create_v1(&options);
+}
+
+}  // namespace
+
+int main() {
+  const auto font = load_source_font();
+  check(!font.empty(), "loads a font with Arabic, Hebrew, and Latin coverage");
+  if (font.empty()) return 1;
+
+  plainroot_render_text_context_options_v1 context_options{};
+  context_options.struct_size = sizeof(context_options);
+  context_options.font_data = font.data();
+  context_options.font_data_size = font.size();
+  Context context(plainroot_render_text_context_create_v1(&context_options));
+  check(context != nullptr, "creates the text context");
+  if (!context) return 1;
+
+  const std::string paragraph = "header (مرحبا) PlainrootDE 123 tail";
+  Source source{paragraph};
+  Analysis analysis(make_analysis(&source));
+  check(analysis != nullptr, "creates source-backed bidi analysis");
+  if (!analysis) return 1;
+  plainroot_render_text_bidi_source_metrics_v1 analysis_metrics{};
+  analysis_metrics.struct_size = sizeof(analysis_metrics);
+  check(plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+            analysis.get(), &analysis_metrics) != 0 &&
+            analysis_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+        "indexes the mixed-script paragraph");
+
+  Window window(plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+      analysis.get(), source.identity, source.revision, 0, paragraph.size()));
+  check(window != nullptr, "resolves the complete bounded line window");
+  if (!window) return 1;
+  auto runs = get_runs(window.get());
+  check(runs.size() >= 3,
+        "source analysis returns multiple visual-direction runs");
+
+  plainroot_render_text_bidi_source_layout_options_v1 source_layout_options{};
+  source_layout_options.struct_size = sizeof(source_layout_options);
+  source_layout_options.base.struct_size = sizeof(source_layout_options.base);
+  source_layout_options.base.base.struct_size =
+      sizeof(source_layout_options.base.base);
+  source_layout_options.base.base.utf8 = paragraph.data();
+  source_layout_options.base.base.utf8_length =
+      static_cast<std::uint32_t>(paragraph.size());
+  source_layout_options.base.base.font_size = 24.0F;
+  source_layout_options.base.base.direction = PLAINROOT_RENDER_TEXT_LTR;
+  source_layout_options.base.base.language = "ar";
+  source_layout_options.base.font_weight = 400.0F;
+  source_layout_options.base.letter_spacing = 0.0F;
+  source_layout_options.source_window_byte_offset = 0;
+  source_layout_options.visual_runs = runs.data();
+  source_layout_options.visual_run_count = runs.size();
+  source_layout_options.shaping_context_utf8 = paragraph.data();
+  source_layout_options.shaping_context_utf8_length =
+      static_cast<std::uint32_t>(paragraph.size());
+  source_layout_options.output_budget_bytes = 2 * 1024 * 1024;
+
+  Layout composed(plainroot_render_text_layout_create_bidi_source_window_v1(
+      context.get(), &source_layout_options));
+  check(composed != nullptr,
+        "shapes source-resolved visual runs into a normal text layout");
+  if (!composed) return 1;
+
+  auto reference_options = source_layout_options.base;
+  reference_options.base.direction = PLAINROOT_RENDER_TEXT_LTR;
+  Layout reference(plainroot_render_text_layout_create_v2(
+      context.get(), &reference_options));
+  check(reference != nullptr, "creates the full-paragraph reference layout");
+  if (!reference) return 1;
+
+  plainroot_render_text_metrics_v1 composed_metrics{};
+  composed_metrics.struct_size = sizeof(composed_metrics);
+  plainroot_render_text_metrics_v1 reference_metrics{};
+  reference_metrics.struct_size = sizeof(reference_metrics);
+  check(plainroot_render_text_layout_metrics_v1(composed.get(),
+                                                &composed_metrics) != 0 &&
+            plainroot_render_text_layout_metrics_v1(reference.get(),
+                                                   &reference_metrics) != 0,
+        "queries both layout metrics");
+  check(std::abs(composed_metrics.advance_x - reference_metrics.advance_x) <
+            0.05F,
+        "composed visual runs preserve full-paragraph advance");
+
+  const auto composed_carets = get_carets(composed.get());
+  const auto reference_carets = get_carets(reference.get());
+  check(composed_carets.size() == reference_carets.size(),
+        "composed layout retains the full grapheme caret set");
+  if (composed_carets.size() == reference_carets.size()) {
+    for (std::size_t index = 0; index < composed_carets.size(); ++index) {
+      check(std::get<0>(composed_carets[index]) ==
+                    std::get<0>(reference_carets[index]) &&
+                std::get<1>(composed_carets[index]) ==
+                    std::get<1>(reference_carets[index]) &&
+                std::abs(std::get<2>(composed_carets[index]) -
+                         std::get<2>(reference_carets[index])) < 0.05F,
+            "composed layout preserves caret offsets, affinity, and x");
+    }
+  }
+
+  auto invalid_options = source_layout_options;
+  invalid_options.visual_runs = runs.data() + 1;
+  invalid_options.visual_run_count = runs.size() - 1;
+  Layout incomplete(plainroot_render_text_layout_create_bidi_source_window_v1(
+      context.get(), &invalid_options));
+  check(incomplete == nullptr,
+        "rejects source runs that omit bytes instead of silently shaping them");
+
+  const auto arabic_start = paragraph.find("مرحبا");
+  const auto arabic_length = std::string("مرحبا").size();
+  Window arabic_window(
+      plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+          analysis.get(), source.identity, source.revision, arabic_start,
+          arabic_length));
+  check(arabic_window != nullptr, "resolves a partial Arabic source window");
+  if (arabic_window != nullptr) {
+    auto arabic_runs = get_runs(arabic_window.get());
+    auto partial_options = source_layout_options;
+    partial_options.base.base.utf8 = paragraph.data() + arabic_start;
+    partial_options.base.base.utf8_length =
+        static_cast<std::uint32_t>(arabic_length);
+    partial_options.source_window_byte_offset = arabic_start;
+    partial_options.visual_runs = arabic_runs.data();
+    partial_options.visual_run_count = arabic_runs.size();
+    partial_options.shaping_context_item_offset =
+        static_cast<std::uint32_t>(arabic_start);
+    Layout partial(plainroot_render_text_layout_create_bidi_source_window_v1(
+        context.get(), &partial_options));
+    check(partial != nullptr,
+          "shapes a partial window with paragraph bidi and shaping context");
+    if (partial) {
+      check(plainroot_render_text_layout_glyph_count(partial.get()) > 0 &&
+                plainroot_render_text_layout_caret_stop_count_v1(partial.get()) >
+                    1,
+            "partial source window exposes glyphs and local carets");
+    }
+  }
+
+  return failures == 0 ? 0 : 1;
+}

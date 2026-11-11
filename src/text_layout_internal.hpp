@@ -6,6 +6,20 @@
 
 namespace plainroot::render::detail {
 
+plainroot_render_text_layout* create_layout_with_shaping_context(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v1* options,
+    const char* shaping_context_utf8,
+    std::uint32_t shaping_context_utf8_length,
+    std::uint32_t shaping_context_item_offset);
+
+bool apply_text_layout_typography(
+    plainroot_render_text_layout* layout,
+    const plainroot_render_text_layout_options_v2* options);
+
+bool is_valid_shaping_context_internal(const char* utf8,
+                                      std::uint32_t length);
+
 plainroot_render_text_layout* create_bidi_context_layout(
     const plainroot_render_text_context* context,
     const plainroot_render_text_layout_options_v2* options,

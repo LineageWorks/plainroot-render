@@ -22,6 +22,7 @@ render_library = library(
   'src/render.cpp',
   'src/text.cpp',
   'src/text_layout.cpp',
+  'src/text_layout_bidi_source.cpp',
   'src/text_layout_bidi_context_api.cpp',
   'src/text_layout_ascii_summary.cpp',
   'src/text_layout_uniform_summary.cpp',
@@ -273,6 +274,17 @@ text_bidi_source_api_tests = executable(
   ),
 )
 test('C ABI for bounded file-backed bidi analysis', text_bidi_source_api_tests,
+     timeout: 120)
+
+text_bidi_source_layout_tests = executable(
+  'plainroot-render-text-bidi-source-layout-tests',
+  'tests/text_bidi_source_layout_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('shape bounded source-backed bidi windows', text_bidi_source_layout_tests,
      timeout: 120)
 
 if get_option('build_text_benchmark')
