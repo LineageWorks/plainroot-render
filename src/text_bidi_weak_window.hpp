@@ -10,6 +10,7 @@
 namespace plainroot::render::prototype {
 
 inline constexpr std::uint32_t kBidiWeakCheckpointStrideBytes = 64 * 1024;
+inline constexpr std::size_t kBidiWeakN0MaximumParagraphBytes = 256 * 1024;
 
 struct BidiWeakCheckpoint final {
   std::uint32_t source_byte_offset = 0;
@@ -44,9 +45,11 @@ struct BidiWeakIndex final {
   std::vector<BidiWeakNeutralRun> long_neutral_runs;
 };
 
-/* Apply the prototype's W1-W7 and N1-N2 passes to one bounded output window.
- * Isolates and changed explicit levels are rejected; bracket pairing, implicit
- * levels, visual ordering, and shaping remain outside this prototype. */
+/* Apply W1-W7 and supported neutral resolution to one bounded output window.
+ * Complete paragraphs up to kBidiWeakN0MaximumParagraphBytes also receive N0
+ * paired-bracket processing before N1/N2. Larger paragraphs retain the
+ * checkpointable W/N behavior without N0. Isolates and changed explicit levels
+ * are rejected; visual ordering and shaping remain outside this prototype. */
 BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
     std::size_t window_byte_offset, std::size_t window_byte_length,

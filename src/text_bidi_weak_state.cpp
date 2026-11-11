@@ -36,8 +36,11 @@ void accept_w7_type(std::uint32_t byte_start, std::uint32_t byte_end,
                     std::int8_t weak_type, std::uint8_t level,
                     bool preceded_by_l, BidiWeakPassState *state,
                     BidiWeakStepResult *result) {
-  accept_bidi_neutral_input(byte_start, byte_end,
-                            apply_w7(weak_type, preceded_by_l), level, state,
+  const auto resolved = apply_w7(weak_type, preceded_by_l);
+  if (result != nullptr && result->weak_patch_count < result->weak_patches.size())
+    result->weak_patches[result->weak_patch_count++] =
+        {byte_start, byte_end, resolved};
+  accept_bidi_neutral_input(byte_start, byte_end, resolved, level, state,
                             result);
 }
 

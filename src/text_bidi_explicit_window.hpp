@@ -41,6 +41,8 @@ struct BidiExplicitWindowItem final {
   std::int8_t explicit_bidi_type = 0;
   std::int8_t weak_bidi_type = 0;
   bool removed_from_implicit = false;
+  /* W1-W7 result before N0 paired-bracket and N1/N2 neutral resolution. */
+  std::int8_t weak_resolved_bidi_type = 0;
 };
 
 struct BidiExplicitWindow final {

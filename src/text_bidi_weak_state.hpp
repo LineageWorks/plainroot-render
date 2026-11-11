@@ -48,6 +48,8 @@ struct BidiWeakPassState final {
 
 struct BidiWeakStepResult final {
   ExplicitCodepointResult explicit_result{};
+  std::array<BidiWeakTypePatch, 8> weak_patches{};
+  std::uint8_t weak_patch_count = 0;
   std::array<BidiWeakTypePatch, 8> patches{};
   std::uint8_t patch_count = 0;
   std::int8_t weak_input_type = 0;

@@ -631,6 +631,103 @@ void neutral_rules_resolve_context_and_long_runs() {
         "long neutral query does not scan to the run's far edge");
 }
 
+void bounded_paired_brackets_resolve_n0_against_icu() {
+  const auto check_paragraph = [](std::u16string_view fixture,
+                                  UBiDiLevel paragraph_level,
+                                  std::string_view label) -> BidiExplicitWindow {
+    const std::string paragraph = utf8(fixture);
+    BidiExplicitWindow complete;
+    check(resolve_bidi_weak_types_window(
+              paragraph,
+              paragraph_level == 0
+                  ? PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR
+                  : PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL,
+              0, paragraph.size(), &complete) == BidiExplicitWindowStatus::ok,
+          std::string(label) + ": bounded complete paragraph resolves");
+    const auto expected = icu_resolved_levels(fixture, paragraph_level);
+    check(expected.size() == complete.items.size(),
+          std::string(label) + ": ICU returns one level per BMP code point");
+    if (expected.size() != complete.items.size()) return {};
+    for (std::size_t i = 0; i < expected.size(); ++i)
+      check(complete.items[i].resolved_level == expected[i],
+            std::string(label) + ": resolved level matches ICU");
+    return complete;
+  };
+
+  const auto rtl_pair = check_paragraph(u"\u05d0(\u05d1)A", 0,
+                                        "R bracket pair in LTR context");
+  if (rtl_pair.items.size() == 5) {
+    check(rtl_pair.items[1].weak_bidi_type == U_RIGHT_TO_LEFT &&
+              rtl_pair.items[3].weak_bidi_type == U_RIGHT_TO_LEFT,
+          "N0 resolves both brackets to the matching preceding R direction");
+  }
+
+  const auto matching_embedding = check_paragraph(
+      u"\u05d0(A)\u05d1", 0, "matching embedding direction inside brackets");
+  if (matching_embedding.items.size() == 5)
+    check(matching_embedding.items[1].weak_bidi_type == U_LEFT_TO_RIGHT &&
+              matching_embedding.items[3].weak_bidi_type == U_LEFT_TO_RIGHT,
+          "N0 prefers an enclosed strong type matching the embedding direction");
+
+  const auto rtl_embedding = check_paragraph(
+      u"AB(A)\u05d0", 1, "L bracket pair in RTL context");
+  if (rtl_embedding.items.size() == 6)
+    check(rtl_embedding.items[2].weak_bidi_type == U_LEFT_TO_RIGHT &&
+              rtl_embedding.items[4].weak_bidi_type == U_LEFT_TO_RIGHT,
+          "N0 uses the preceding opposite strong direction in RTL paragraphs");
+
+  const auto nested = check_paragraph(
+      u"\u05d0(\u05d1[A]\u05d2)A", 0,
+      "nested bracket pairs are processed in opening order");
+  check(nested.items.size() == 9,
+        "nested fixture returns all bracket and text code points");
+
+  const auto equivalent = check_paragraph(
+      u"\u2329\u05d0\u3009", 0,
+      "deprecated and canonical closing brackets match");
+  if (equivalent.items.size() == 3)
+    check(equivalent.items[0].weak_bidi_type ==
+              equivalent.items[2].weak_bidi_type,
+          "equivalent closing forms resolve both ends of the bracket pair");
+
+  std::u16string overflow(64, u'(');
+  overflow += u"\u05d0";
+  overflow.append(64, u')');
+  check_paragraph(overflow, 0, "BD16 bracket-stack overflow fallback");
+
+  const std::string partial_text = utf8(u"\u05d0(\u05d1)A");
+  BidiExplicitWindow partial;
+  check(resolve_bidi_weak_types_window(
+            partial_text, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 2, 1,
+            &partial) == BidiExplicitWindowStatus::ok,
+        "partial viewport uses bounded complete-paragraph N0 context");
+  check(partial.items.size() == 1 &&
+            partial.items.front().weak_bidi_type == U_RIGHT_TO_LEFT &&
+            partial.items.front().resolved_level == 1,
+        "partial viewport preserves the paired bracket's resolved direction");
+
+  constexpr std::size_t n0_limit =
+      plainroot::render::prototype::kBidiWeakN0MaximumParagraphBytes;
+  const std::string alef = utf8(u"\u05d0");
+  std::string maximum_paragraph = alef + "(";
+  while (maximum_paragraph.size() + alef.size() + 2 <= n0_limit)
+    maximum_paragraph += alef;
+  maximum_paragraph.append(n0_limit - maximum_paragraph.size() - 2, ' ');
+  maximum_paragraph += ")A";
+  BidiExplicitWindow maximum_window;
+  check(maximum_paragraph.size() == n0_limit &&
+            resolve_bidi_weak_types_window(
+                maximum_paragraph,
+                PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                n0_limit - 2, 1, &maximum_window) ==
+                BidiExplicitWindowStatus::ok,
+        "N0 analyzes a maximum-size complete paragraph with a small viewport");
+  check(maximum_window.items.size() == 1 &&
+            maximum_window.items.front().codepoint == ')' &&
+            maximum_window.items.front().weak_bidi_type == U_RIGHT_TO_LEFT,
+        "maximum-size analysis preserves bracket context outside the viewport");
+}
+
 void weak_checkpoints_replay_long_terminator_runs_with_bounded_reads() {
   constexpr std::size_t stride =
       plainroot::render::prototype::kBidiWeakCheckpointStrideBytes;
@@ -802,6 +899,7 @@ int main() {
   large_source_retains_only_the_requested_window();
   weak_types_resolve_rules_one_through_seven();
   neutral_rules_resolve_context_and_long_runs();
+  bounded_paired_brackets_resolve_n0_against_icu();
   weak_checkpoints_replay_long_terminator_runs_with_bounded_reads();
   weak_checkpoints_preserve_boundary_context();
   return failures == 0 ? 0 : 1;

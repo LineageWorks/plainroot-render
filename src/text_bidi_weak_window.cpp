@@ -2,6 +2,7 @@
 
 #include "text_bidi_explicit_state.hpp"
 #include "text_bidi_implicit_levels.hpp"
+#include "text_bidi_n0.hpp"
 #include "text_bidi_weak_state.hpp"
 
 #include <algorithm>
@@ -63,6 +64,27 @@ void append_window_item(BidiExplicitWindow *result, std::uint32_t offset,
        explicit_result.original_type,
        explicit_result.effective_type, explicit_result.effective_type,
        explicit_result.removed_from_implicit});
+  result->items.back().weak_resolved_bidi_type =
+      explicit_result.effective_type;
+}
+
+void apply_weak_patches(BidiExplicitWindow *result,
+                        const BidiWeakStepResult& step) {
+  for (std::uint8_t patch_index = 0; patch_index < step.weak_patch_count;
+       ++patch_index) {
+    const BidiWeakTypePatch& patch = step.weak_patches[patch_index];
+    auto item = std::lower_bound(
+        result->items.begin(), result->items.end(), patch.source_byte_start,
+        [](const BidiExplicitWindowItem& candidate, std::uint32_t offset) {
+          return candidate.source_byte_offset < offset;
+        });
+    while (item != result->items.end() &&
+           item->source_byte_offset < patch.source_byte_end) {
+      if (!item->removed_from_implicit)
+        item->weak_resolved_bidi_type = patch.type;
+      ++item;
+    }
+  }
 }
 
 void apply_patches(BidiExplicitWindow *result, const BidiWeakStepResult& step) {
@@ -247,6 +269,7 @@ BidiExplicitWindowStatus scan_window_from_state(
         source_start >= window_start && source_start < window_end &&
         !state.pending_et_resolution_known)
       pending_et_intersects_window = true;
+    apply_weak_patches(result, step);
     apply_patches(result, step);
     if (had_pending_et && !state.pending_et_run)
       pending_et_intersects_window = false;
@@ -272,6 +295,7 @@ BidiExplicitWindowStatus scan_window_from_state(
     BidiWeakStepResult final_step;
     detail::finish_bidi_weak_pass(static_cast<std::uint32_t>(paragraph.size()),
                                   &state, &final_step);
+    apply_weak_patches(result, final_step);
     apply_patches(result, final_step);
   }
 
@@ -411,14 +435,48 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
 
   try {
     std::uint32_t paragraph_level = 0;
+    std::uint64_t paragraph_level_bytes = 0;
     auto status = choose_paragraph_level(
         paragraph_utf8, paragraph_direction, &paragraph_level,
-        &result->source_bytes_scanned);
+        &paragraph_level_bytes);
     if (status != BidiExplicitWindowStatus::ok) {
       result->status = status;
       return status;
     }
     result->paragraph_level = static_cast<std::uint8_t>(paragraph_level);
+
+    if (paragraph_utf8.size() <= kBidiWeakN0MaximumParagraphBytes) {
+      BidiExplicitWindow complete_paragraph;
+      complete_paragraph.paragraph_level = result->paragraph_level;
+      complete_paragraph.source_bytes_scanned = paragraph_level_bytes;
+      complete_paragraph.items.reserve(paragraph_utf8.size());
+      status = scan_window_from_state(
+          paragraph_utf8, 0, 0, paragraph_utf8.size(), false,
+          initial_bidi_weak_state(result->paragraph_level), nullptr, nullptr,
+          &complete_paragraph);
+      if (status != BidiExplicitWindowStatus::ok) {
+        result->status = status;
+        result->source_bytes_scanned = complete_paragraph.source_bytes_scanned;
+        return status;
+      }
+
+      detail::resolve_bidi_n0_and_neutral_types(&complete_paragraph);
+      detail::apply_implicit_bidi_levels(&complete_paragraph);
+      result->items.reserve(window_byte_length);
+      const std::size_t window_end =
+          window_byte_offset + window_byte_length;
+      for (const auto &item : complete_paragraph.items) {
+        if (item.source_byte_offset >= window_byte_offset &&
+            item.source_byte_offset < window_end)
+          result->items.push_back(item);
+      }
+      result->source_bytes_scanned = complete_paragraph.source_bytes_scanned;
+      finalize_window(result);
+      result->status = BidiExplicitWindowStatus::ok;
+      return result->status;
+    }
+
+    result->source_bytes_scanned = paragraph_level_bytes;
     result->items.reserve(window_byte_length);
     status = scan_window_from_state(
         paragraph_utf8, 0, window_byte_offset,
