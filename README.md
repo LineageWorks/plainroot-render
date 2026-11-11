@@ -59,8 +59,10 @@ handle.
 This is an opt-in prototype, not the stable renderer text-layout contract. It
 currently rejects bidi isolates and paragraphs with changed embedding levels;
 paired-bracket resolution reports when its bounded metadata was incomplete.
-The API returns bidi analysis metadata only: it does not perform shaping or
-visual run ordering and is not yet connected to `plainroot-ui` or the editor's
+Each resolved window now exposes directional runs in visual order for that
+window, including the applicable L1 whitespace resets and L2 run reordering.
+This does not shape text or provide visual positions across separate windows,
+and the API is not yet connected to `plainroot-ui` or the editor's
 oversized-line viewport. Do not remove the editor's 64 MiB production limit on
 the basis of this API.
 

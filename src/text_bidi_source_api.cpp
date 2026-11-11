@@ -1,6 +1,7 @@
 #include <plainroot/render/text_bidi_source_prototype.h>
 
 #include "text_bidi_source.hpp"
+#include "text_bidi_source_order.hpp"
 #include "text_bidi_weak_window.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <vector>
 
 #include <unicode/uchar.h>
 
@@ -23,6 +25,8 @@ struct plainroot_render_text_bidi_source_analysis_v1 {
 
 struct plainroot_render_text_bidi_source_window_v1 {
   plainroot::render::prototype::BidiExplicitWindow window{};
+  std::vector<plainroot::render::prototype::detail::BidiSourceVisualRun>
+      visual_runs;
   plainroot_render_text_bidi_source_n0_status_v1 n0_status =
       PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE;
   std::uint64_t byte_offset = 0;
@@ -261,6 +265,13 @@ plainroot_render_text_bidi_source_analysis_resolve_window_v1(
             analysis->index, analysis->paragraph,
             static_cast<std::uint32_t>(byte_offset),
             static_cast<std::uint32_t>(byte_length), &window->window);
+    if (window->window.status == BidiExplicitWindowStatus::ok &&
+        !plainroot::render::prototype::detail::build_bidi_source_visual_runs(
+            window->window, analysis->source.byte_length, &window->visual_runs))
+      window->window.status = BidiExplicitWindowStatus::resource_limit;
+    window->window.retained_capacity_bytes +=
+        window->visual_runs.capacity() *
+        sizeof(plainroot::render::prototype::detail::BidiSourceVisualRun);
     return window.release();
   } catch (...) {
     return nullptr;
@@ -311,6 +322,26 @@ int plainroot_render_text_bidi_source_window_get_item_v1(
   item->explicit_level = source.explicit_level;
   item->resolved_level = source.resolved_level;
   item->removed_from_implicit = source.removed_from_implicit ? 1u : 0u;
+  return 1;
+}
+
+size_t plainroot_render_text_bidi_source_window_visual_run_count_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window) {
+  return window == nullptr ? 0 : window->visual_runs.size();
+}
+
+int plainroot_render_text_bidi_source_window_get_visual_run_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window, size_t index,
+    plainroot_render_text_bidi_source_visual_run_v1 *run) {
+  if (window == nullptr || run == nullptr || run->struct_size != sizeof(*run) ||
+      index >= window->visual_runs.size())
+    return 0;
+  const auto &source = window->visual_runs[index];
+  run->byte_start = source.byte_start;
+  run->byte_end = source.byte_end;
+  run->resolved_level = source.level;
+  run->direction = (source.level & 1U) != 0 ? PLAINROOT_RENDER_TEXT_RTL
+                                            : PLAINROOT_RENDER_TEXT_LTR;
   return 1;
 }
 

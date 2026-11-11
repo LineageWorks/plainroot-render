@@ -140,16 +140,28 @@ typedef struct plainroot_render_text_bidi_source_item_v1 {
   uint32_t removed_from_implicit;
 } plainroot_render_text_bidi_source_item_v1;
 
+typedef struct plainroot_render_text_bidi_source_visual_run_v1 {
+  uint32_t struct_size;
+  uint32_t resolved_level;
+  /* Exclusive source-byte range in paragraph coordinates. */
+  uint64_t byte_start;
+  uint64_t byte_end;
+  /* PLAINROOT_RENDER_TEXT_LTR or PLAINROOT_RENDER_TEXT_RTL from text.h. */
+  uint32_t direction;
+} plainroot_render_text_bidi_source_visual_run_v1;
+
 /* This API is an opt-in prototype. identity and revision must be nonzero.
  * Analysis creation builds the complete index synchronously; call it and
  * resolve windows from a worker when the source may be large. It currently
  * rejects isolates and paragraphs that change embedding levels. A successful
  * window includes the implemented explicit, weak, neutral, and implicit
  * passes. Callers must inspect n0_status because paired-bracket processing
- * can be skipped when its
- * bounded index reaches a limit. It does not shape text or define visual
- * ordering. Keep source bytes immutable and source callbacks serialized for
- * the lifetime of an analysis. The current implementation accepts paragraphs
+ * can be skipped when its bounded index reaches a limit. Each resolved window
+ * exposes directional runs in visual order for that window. Run byte ranges
+ * use paragraph coordinates. This does not shape text or provide cross-window
+ * visual positions. Keep source bytes
+ * immutable and source callbacks serialized for the lifetime of an analysis.
+ * The current implementation accepts paragraphs
  * up to INT32_MAX bytes and retains only a bounded window plus sparse index.
  * Capacity metrics exclude allocator metadata and callback-owned storage. */
 PLAINROOT_RENDER_API plainroot_render_text_bidi_source_analysis_v1 *
@@ -173,6 +185,13 @@ PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_window_get_metrics_v1
 PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_window_get_item_v1(
     const plainroot_render_text_bidi_source_window_v1 *window, size_t index,
     plainroot_render_text_bidi_source_item_v1 *item);
+PLAINROOT_RENDER_API size_t
+plainroot_render_text_bidi_source_window_visual_run_count_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window);
+PLAINROOT_RENDER_API int
+plainroot_render_text_bidi_source_window_get_visual_run_v1(
+    const plainroot_render_text_bidi_source_window_v1 *window, size_t index,
+    plainroot_render_text_bidi_source_visual_run_v1 *run);
 
 #ifdef __cplusplus
 }

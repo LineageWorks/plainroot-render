@@ -186,6 +186,91 @@ int main(void) {
   storage.changed = 0;
   plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
 
+  static const char mixed_direction[] = "\xd7\x90"
+                                        "a"
+                                        "\xd7\x91";
+  test_source mixed_storage = {
+      mixed_direction, sizeof(mixed_direction) - 1, 2, 73, 4, 0, 0, 0};
+  options = make_options(&mixed_storage);
+  options.paragraph_direction = PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL;
+  analysis = plainroot_render_text_bidi_source_analysis_create_v1(&options);
+  check(analysis != NULL, "create mixed-direction source analysis");
+  if (analysis != NULL) {
+    window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+        analysis, mixed_storage.identity, mixed_storage.revision, 0,
+        sizeof(mixed_direction) - 1);
+    check(window != NULL, "resolve mixed-direction source window");
+    if (window != NULL) {
+      const plainroot_render_text_bidi_source_window_metrics_v1 mixed_metrics =
+          get_window_metrics(window);
+      check(mixed_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+            "mixed-direction window resolves");
+      check(plainroot_render_text_bidi_source_window_visual_run_count_v1(
+                window) == 3,
+            "mixed-direction window exposes three visual runs");
+      const uint64_t expected_starts[] = {3, 2, 0};
+      const uint64_t expected_ends[] = {5, 3, 2};
+      const uint32_t expected_levels[] = {1, 2, 1};
+      const uint32_t expected_directions[] = {
+          PLAINROOT_RENDER_TEXT_RTL,
+          PLAINROOT_RENDER_TEXT_LTR,
+          PLAINROOT_RENDER_TEXT_RTL,
+      };
+      for (size_t index = 0; index < 3; ++index) {
+        plainroot_render_text_bidi_source_visual_run_v1 run = {0};
+        run.struct_size = sizeof(run);
+        check(plainroot_render_text_bidi_source_window_get_visual_run_v1(
+                  window, index, &run),
+              "read visual-order directional run");
+        check(run.byte_start == expected_starts[index] &&
+                  run.byte_end == expected_ends[index],
+              "visual run order maps back to logical byte ranges");
+        check(run.resolved_level == expected_levels[index] &&
+                  run.direction == expected_directions[index],
+              "visual run reports resolved direction and level");
+      }
+      plainroot_render_text_bidi_source_window_destroy_v1(window);
+    }
+    plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+
+  static const char split_even_runs[] = "\xd7\x90"
+                                        "a"
+                                        "\xc2\xad"
+                                        "b"
+                                        "\xd7\x91";
+  test_source split_storage = {
+      split_even_runs, sizeof(split_even_runs) - 1, 3, 74, 5, 0, 0, 0};
+  options = make_options(&split_storage);
+  options.paragraph_direction = PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL;
+  analysis = plainroot_render_text_bidi_source_analysis_create_v1(&options);
+  check(analysis != NULL, "create source with split even-level runs");
+  if (analysis != NULL) {
+    window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+        analysis, split_storage.identity, split_storage.revision, 0,
+        sizeof(split_even_runs) - 1);
+    check(window != NULL, "resolve source with split even-level runs");
+    if (window != NULL) {
+      check(plainroot_render_text_bidi_source_window_visual_run_count_v1(
+                window) == 3,
+            "removed bidi controls do not split same-level runs");
+      const uint64_t expected_starts[] = {6, 2, 0};
+      const uint64_t expected_ends[] = {8, 6, 2};
+      for (size_t index = 0; index < 3; ++index) {
+        plainroot_render_text_bidi_source_visual_run_v1 run = {0};
+        run.struct_size = sizeof(run);
+        check(plainroot_render_text_bidi_source_window_get_visual_run_v1(
+                  window, index, &run),
+              "read reordered split even-level run");
+        check(run.byte_start == expected_starts[index] &&
+                  run.byte_end == expected_ends[index],
+              "lowest odd level is retained from the whole paragraph");
+      }
+      plainroot_render_text_bidi_source_window_destroy_v1(window);
+    }
+    plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+
   storage.cancelled = 1;
   options = make_options(&storage);
   analysis = plainroot_render_text_bidi_source_analysis_create_v1(&options);
