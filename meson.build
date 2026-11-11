@@ -256,4 +256,13 @@ if get_option('build_text_benchmark')
     ),
     install: false,
   )
+  executable(
+    'plainroot-render-text-visual-paragraph-memory-benchmark',
+    'benchmarks/text_visual_paragraph_memory_benchmark.cpp',
+    dependencies: declare_dependency(
+      link_with: render_library,
+      include_directories: include_directories('include'),
+    ),
+    install: false,
+  )
 endif
