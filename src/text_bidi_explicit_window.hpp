@@ -23,6 +23,9 @@ enum class BidiExplicitWindowStatus {
   unsupported_fsi,
   unsupported_isolates,
   resource_limit,
+  source_read_failed,
+  source_changed,
+  stale_source,
 };
 
 struct BidiExplicitWindowItem final {
@@ -39,6 +42,7 @@ struct BidiExplicitWindow final {
   BidiExplicitWindowStatus status = BidiExplicitWindowStatus::invalid_request;
   std::uint8_t paragraph_level = 0;
   std::uint64_t source_bytes_scanned = 0;
+  std::uint64_t source_bytes_read = 0;
   std::size_t retained_capacity_bytes = 0;
   std::vector<BidiExplicitWindowItem> items;
 };

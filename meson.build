@@ -199,6 +199,24 @@ text_bidi_explicit_window_tests = executable(
 test('bounded explicit bidi analysis windows', text_bidi_explicit_window_tests,
      timeout: 120)
 
+text_bidi_source_tests = executable(
+  'plainroot-render-text-bidi-source-tests',
+  'src/text_bidi_explicit_state.cpp',
+  'src/text_bidi_source.cpp',
+  'src/text_bidi_weak_state.cpp',
+  'src/text_bidi_weak_window.cpp',
+  'src/text_bidi_weak_source.cpp',
+  'src/text_bidi_weak_source_scan.cpp',
+  'src/text_bidi_weak_source_index.cpp',
+  'tests/text_bidi_source_test.cpp',
+  dependencies: declare_dependency(
+    include_directories: include_directories('include', 'src'),
+    dependencies: [icu_uc_dep],
+  ),
+)
+test('file-backed bounded bidi analysis source', text_bidi_source_tests,
+     timeout: 120)
+
 if get_option('build_text_benchmark')
   executable(
     'plainroot-render-text-benchmark',

@@ -1,0 +1,259 @@
+#include "text_bidi_weak_window.hpp"
+
+#include <plainroot/render/text.h>
+
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <string_view>
+
+#include <unicode/ustring.h>
+
+namespace {
+
+using plainroot::render::prototype::BidiExplicitWindow;
+using plainroot::render::prototype::BidiExplicitWindowStatus;
+using plainroot::render::prototype::BidiWeakIndex;
+using plainroot::render::prototype::build_bidi_weak_index;
+using plainroot::render::prototype::resolve_bidi_weak_types_window;
+using plainroot::render::prototype::detail::BidiParagraphSource;
+using plainroot::render::prototype::detail::BidiSourceReadStatus;
+
+int failures = 0;
+
+void check(bool condition, std::string_view message) {
+  if (condition)
+    return;
+  std::cerr << "FAIL: " << message << '\n';
+  ++failures;
+}
+
+std::string utf8(std::u16string_view text) {
+  UErrorCode error = U_ZERO_ERROR;
+  std::int32_t length = 0;
+  u_strToUTF8(nullptr, 0, &length, reinterpret_cast<const UChar *>(text.data()),
+              static_cast<std::int32_t>(text.size()), &error);
+  if (error != U_BUFFER_OVERFLOW_ERROR && U_FAILURE(error))
+    return {};
+  error = U_ZERO_ERROR;
+  std::string output(static_cast<std::size_t>(length), '\0');
+  u_strToUTF8(output.data(), length, nullptr,
+              reinterpret_cast<const UChar *>(text.data()),
+              static_cast<std::int32_t>(text.size()), &error);
+  if (U_FAILURE(error))
+    return {};
+  return output;
+}
+
+struct GeneratedSource final {
+  std::string_view bytes;
+  std::uint32_t generated_length = 0;
+  std::size_t maximum_read = static_cast<std::size_t>(-1);
+  std::uint32_t fail_at = std::numeric_limits<std::uint32_t>::max();
+  bool changed = false;
+};
+
+BidiSourceReadStatus
+generated_read_at(void *user_data, std::uint32_t byte_offset, char *destination,
+                  std::size_t requested_bytes, std::size_t *bytes_read) {
+  auto &source = *static_cast<GeneratedSource *>(user_data);
+  if (bytes_read == nullptr || destination == nullptr)
+    return BidiSourceReadStatus::io_error;
+  *bytes_read = 0;
+  if (source.changed)
+    return BidiSourceReadStatus::source_changed;
+  if (byte_offset >= source.fail_at)
+    return BidiSourceReadStatus::io_error;
+  const std::size_t length =
+      source.bytes.empty() ? source.generated_length : source.bytes.size();
+  if (byte_offset > length || requested_bytes > length - byte_offset)
+    return BidiSourceReadStatus::io_error;
+  const std::size_t available_before_failure = source.fail_at - byte_offset;
+  const std::size_t amount = std::min(
+      {requested_bytes, source.maximum_read, available_before_failure});
+  if (amount == 0)
+    return BidiSourceReadStatus::io_error;
+  if (source.bytes.empty()) {
+    std::memset(destination, 'a', amount);
+  } else {
+    std::memcpy(destination, source.bytes.data() + byte_offset, amount);
+  }
+  *bytes_read = amount;
+  return BidiSourceReadStatus::ok;
+}
+
+BidiParagraphSource make_source(GeneratedSource *storage, std::uint32_t length,
+                                std::uint64_t identity,
+                                std::uint64_t revision = 1) {
+  return {storage, generated_read_at, length, identity, revision};
+}
+
+void streamed_bidi_source_handles_boundaries_staleness_and_failures() {
+  constexpr std::size_t boundary_offset = 64 * 1024 - 1;
+  const std::string paragraph =
+      std::string(boundary_offset, 'a') + utf8(u"\u0627") + "5";
+  GeneratedSource storage{paragraph, 0, 997};
+  auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x1001);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "streamed weak index accepts short reads and a UTF-8 boundary split");
+  if (index.status != BidiExplicitWindowStatus::ok)
+    return;
+  check(index.source_bytes_scanned == paragraph.size(),
+        "streamed index scans each source byte once");
+  check(index.source_bytes_read == paragraph.size(),
+        "short reads are retried until the source range is complete");
+  check(index.source_identity == source.identity &&
+            index.source_revision == source.revision,
+        "streamed index records source identity and revision");
+
+  BidiExplicitWindow output;
+  check(resolve_bidi_weak_types_window(index, source, boundary_offset, 2,
+                                       &output) == BidiExplicitWindowStatus::ok,
+        "checkpoint query decodes a code point crossing an I/O chunk");
+  check(output.items.size() == 1 && output.items.front().codepoint == 0x0627,
+        "streamed window returns the complete Arabic code point");
+  auto stale_source = source;
+  ++stale_source.revision;
+  BidiExplicitWindow stale_output;
+  check(resolve_bidi_weak_types_window(index, stale_source, boundary_offset, 2,
+                                       &stale_output) ==
+            BidiExplicitWindowStatus::stale_source,
+        "index rejects a source revision changed after indexing");
+
+  storage.changed = true;
+  BidiExplicitWindow changed_output;
+  check(resolve_bidi_weak_types_window(
+            source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            boundary_offset, 2,
+            &changed_output) == BidiExplicitWindowStatus::source_changed,
+        "source change during a range read is reported distinctly");
+  storage.changed = false;
+  storage.fail_at = static_cast<std::uint32_t>(boundary_offset);
+  BidiWeakIndex failed_index;
+  check(build_bidi_weak_index(
+            source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &failed_index) == BidiExplicitWindowStatus::source_read_failed,
+        "I/O failures are propagated instead of producing a partial index");
+
+  const std::string invalid_utf8("\xc0\xaf", 2);
+  GeneratedSource invalid_storage{invalid_utf8, 0, 1};
+  auto invalid_source =
+      make_source(&invalid_storage, invalid_utf8.size(), 0x1002);
+  BidiWeakIndex invalid_index;
+  check(build_bidi_weak_index(
+            invalid_source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &invalid_index) == BidiExplicitWindowStatus::invalid_utf8,
+        "streamed indexing rejects malformed UTF-8");
+
+  const std::string arabic = utf8(u"\u0627");
+  GeneratedSource arabic_storage{arabic, 0, 1};
+  auto arabic_source = make_source(&arabic_storage, arabic.size(), 0x1003);
+  BidiExplicitWindow split_codepoint;
+  check(resolve_bidi_weak_types_window(
+            arabic_source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 1, 1,
+            &split_codepoint) == BidiExplicitWindowStatus::invalid_request,
+        "streamed range requests cannot split a UTF-8 code point");
+}
+
+void streamed_bidi_source_matches_borrowed_memory_results() {
+  const std::string paragraph = utf8(u"\u05d0 A\u0301 1.2 \u0627 3 $$4 $A2");
+  GeneratedSource storage{paragraph, 0, 5};
+  auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x1801);
+  BidiExplicitWindow borrowed;
+  BidiExplicitWindow streamed;
+  check(resolve_bidi_weak_types_window(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, 0,
+            paragraph.size(), &borrowed) == BidiExplicitWindowStatus::ok,
+        "borrowed-memory reference resolves the parity fixture");
+  check(resolve_bidi_weak_types_window(
+            source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, 0,
+            static_cast<std::uint32_t>(paragraph.size()),
+            &streamed) == BidiExplicitWindowStatus::ok,
+        "streaming source resolves the same mixed-direction fixture");
+  check(streamed.paragraph_level == borrowed.paragraph_level &&
+            streamed.items.size() == borrowed.items.size(),
+        "streaming source preserves auto direction and output size");
+  if (streamed.items.size() == borrowed.items.size()) {
+    for (std::size_t i = 0; i < borrowed.items.size(); ++i) {
+      check(streamed.items[i].source_byte_offset ==
+                    borrowed.items[i].source_byte_offset &&
+                streamed.items[i].codepoint == borrowed.items[i].codepoint &&
+                streamed.items[i].explicit_level ==
+                    borrowed.items[i].explicit_level &&
+                streamed.items[i].weak_bidi_type ==
+                    borrowed.items[i].weak_bidi_type,
+            "streamed weak analysis matches the borrowed-memory result");
+    }
+  }
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "streamed source builds an auto-direction checkpoint index");
+  if (index.status != BidiExplicitWindowStatus::ok)
+    return;
+  const std::uint32_t target = static_cast<std::uint32_t>(paragraph.size() - 1);
+  BidiExplicitWindow replayed;
+  check(resolve_bidi_weak_types_window(index, source, target, 1, &replayed) ==
+            BidiExplicitWindowStatus::ok,
+        "streamed source replays a valid final-byte viewport");
+  check(replayed.items.size() == 1 && !borrowed.items.empty() &&
+            replayed.items.front().weak_bidi_type ==
+                borrowed.items.back().weak_bidi_type,
+        "streamed checkpoint query matches the full mixed-direction result");
+}
+
+void streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph() {
+  constexpr std::uint32_t source_size = 16u * 1024u * 1024u;
+  constexpr std::uint32_t window_size = 4096;
+  GeneratedSource storage{};
+  storage.generated_length = source_size;
+  storage.maximum_read = 4093;
+  auto source = make_source(&storage, source_size, 0x2001);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "large generated paragraph can be indexed without materializing bytes");
+  if (index.status != BidiExplicitWindowStatus::ok)
+    return;
+  check(index.source_bytes_scanned == source_size &&
+            index.source_bytes_read == source_size,
+        "large stream scan and source I/O are measured independently");
+  check(
+      index.retained_capacity_bytes < source_size / 8,
+      "large streamed index retains bounded checkpoints, not paragraph bytes");
+
+  BidiExplicitWindow output;
+  check(resolve_bidi_weak_types_window(index, source, source_size - window_size,
+                                       window_size,
+                                       &output) == BidiExplicitWindowStatus::ok,
+        "large streamed source resolves a tail viewport from checkpoints");
+  check(output.items.size() == window_size,
+        "large streamed viewport retains only its requested code points");
+  check(output.source_bytes_scanned <=
+            index.checkpoint_stride_bytes + window_size,
+        "large streamed viewport replays from the nearest checkpoint");
+  check(output.source_bytes_read <=
+            index.checkpoint_stride_bytes + window_size + 64 * 1024 + 2,
+        "large streamed viewport performs bounded source reads");
+}
+
+} // namespace
+
+int main() {
+  streamed_bidi_source_handles_boundaries_staleness_and_failures();
+  streamed_bidi_source_matches_borrowed_memory_results();
+  streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();
+  return failures == 0 ? 0 : 1;
+}
