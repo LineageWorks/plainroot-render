@@ -188,6 +188,7 @@ text_bidi_explicit_window_tests = executable(
   'plainroot-render-text-bidi-explicit-window-tests',
   'src/text_bidi_explicit_state.cpp',
   'src/text_bidi_explicit_window.cpp',
+  'src/text_bidi_implicit_levels.cpp',
   'src/text_bidi_weak_state.cpp',
   'src/text_bidi_neutral_state.cpp',
   'src/text_bidi_weak_window.cpp',
@@ -204,6 +205,7 @@ text_bidi_source_tests = executable(
   'plainroot-render-text-bidi-source-tests',
   'src/text_bidi_explicit_state.cpp',
   'src/text_bidi_source.cpp',
+  'src/text_bidi_implicit_levels.cpp',
   'src/text_bidi_weak_state.cpp',
   'src/text_bidi_neutral_state.cpp',
   'src/text_bidi_weak_window.cpp',
@@ -213,7 +215,7 @@ text_bidi_source_tests = executable(
   'tests/text_bidi_source_test.cpp',
   dependencies: declare_dependency(
     include_directories: include_directories('include', 'src'),
-    dependencies: [icu_uc_dep],
+    dependencies: [icu_dep, icu_uc_dep],
   ),
 )
 test('file-backed bounded bidi analysis source', text_bidi_source_tests,

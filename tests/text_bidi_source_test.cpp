@@ -8,9 +8,11 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <unicode/ustring.h>
 #include <unicode/uchar.h>
+#include <unicode/ubidi.h>
 
 namespace {
 
@@ -45,6 +47,24 @@ std::string utf8(std::u16string_view text) {
               static_cast<std::int32_t>(text.size()), &error);
   if (U_FAILURE(error))
     return {};
+  return output;
+}
+
+std::vector<UBiDiLevel> icu_resolved_levels(std::u16string_view text,
+                                           UBiDiLevel paragraph_level) {
+  UErrorCode error = U_ZERO_ERROR;
+  UBiDi *bidi = ubidi_openSized(static_cast<std::int32_t>(text.size()), 0,
+                                &error);
+  if (U_FAILURE(error) || bidi == nullptr) return {};
+  ubidi_setPara(bidi, reinterpret_cast<const UChar *>(text.data()),
+                static_cast<std::int32_t>(text.size()), paragraph_level,
+                nullptr, &error);
+  const UBiDiLevel *levels =
+      U_FAILURE(error) ? nullptr : ubidi_getLevels(bidi, &error);
+  std::vector<UBiDiLevel> output;
+  if (U_SUCCESS(error) && levels != nullptr)
+    output.assign(levels, levels + text.size());
+  ubidi_close(bidi);
   return output;
 }
 
@@ -231,6 +251,82 @@ void streamed_bidi_source_matches_borrowed_memory_results() {
         "streamed checkpoint query matches the full mixed-direction result");
 }
 
+void implicit_levels_match_icu_for_supported_mixed_paragraphs() {
+  const auto check_case = [](std::u16string_view text,
+                             std::uint32_t paragraph_direction,
+                             UBiDiLevel icu_paragraph_level) {
+    const std::string paragraph = utf8(text);
+    const auto expected = icu_resolved_levels(text, icu_paragraph_level);
+    check(!paragraph.empty() && expected.size() == text.size(),
+          "ICU reference is available for the implicit-level fixture");
+    if (paragraph.empty() || expected.size() != text.size()) return;
+
+    GeneratedSource storage{paragraph, 0, 3};
+    const auto source = make_source(
+        &storage, static_cast<std::uint32_t>(paragraph.size()), 0x1a01);
+    BidiExplicitWindow borrowed;
+    BidiExplicitWindow streamed;
+    BidiExplicitWindow indexed;
+    BidiWeakIndex index;
+    check(resolve_bidi_weak_types_window(
+              paragraph, paragraph_direction, 0, paragraph.size(),
+              &borrowed) == BidiExplicitWindowStatus::ok,
+          "borrowed-memory weak analysis resolves the implicit-level fixture");
+    check(resolve_bidi_weak_types_window(
+              source, paragraph_direction, 0,
+              static_cast<std::uint32_t>(paragraph.size()),
+              &streamed) == BidiExplicitWindowStatus::ok,
+          "file-backed weak analysis resolves the implicit-level fixture");
+    check(build_bidi_weak_index(source, paragraph_direction, &index) ==
+              BidiExplicitWindowStatus::ok,
+          "file-backed checkpoint index builds for the implicit-level fixture");
+    if (index.status == BidiExplicitWindowStatus::ok)
+      check(resolve_bidi_weak_types_window(
+                index, source, 0, static_cast<std::uint32_t>(paragraph.size()),
+                &indexed) == BidiExplicitWindowStatus::ok,
+            "indexed file-backed analysis resolves the implicit-level fixture");
+    check(borrowed.items.size() == expected.size() &&
+              streamed.items.size() == expected.size() &&
+              indexed.items.size() == expected.size(),
+          "all analysis paths retain one item per BMP code point");
+    if (borrowed.items.size() != expected.size() ||
+        streamed.items.size() != expected.size() ||
+        indexed.items.size() != expected.size())
+      return;
+
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      if (borrowed.items[i].resolved_level != expected[i] ||
+          streamed.items[i].resolved_level != expected[i]) {
+        std::cerr << "level mismatch direction=" << paragraph_direction
+                  << " item=" << i << " codepoint="
+                  << borrowed.items[i].codepoint << " explicit="
+                  << static_cast<unsigned>(borrowed.items[i].explicit_level)
+                  << " type=" << static_cast<int>(borrowed.items[i].weak_bidi_type)
+                  << " borrowed="
+                  << static_cast<unsigned>(borrowed.items[i].resolved_level)
+                  << " streamed="
+                  << static_cast<unsigned>(streamed.items[i].resolved_level)
+                  << " ICU=" << static_cast<unsigned>(expected[i]) << '\n';
+      }
+      check(borrowed.items[i].resolved_level == expected[i],
+            "borrowed-memory implicit level matches ICU");
+      check(streamed.items[i].resolved_level == expected[i],
+            "file-backed implicit level matches ICU");
+      check(indexed.items[i].resolved_level == expected[i],
+            "indexed implicit level matches ICU");
+    }
+  };
+
+  check_case(u"abc \u05d0\u05d1\u05d2 123 DEF",
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0);
+  check_case(u"\u05d0\u05d1\u05d2 abc 123 \u05d3",
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL, 1);
+  check_case(u"\u0627\u0628 12 \u0661\u0662 abc",
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL, 1);
+  check_case(u"abc 1.2 \u05d0\u05d1 34",
+             PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0);
+}
+
 void streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph() {
   constexpr std::uint32_t source_size = 16u * 1024u * 1024u;
   constexpr std::uint32_t window_size = 4096;
@@ -303,6 +399,7 @@ void streamed_bidi_index_replays_long_neutral_runs() {
 int main() {
   streamed_bidi_source_handles_boundaries_staleness_and_failures();
   streamed_bidi_source_matches_borrowed_memory_results();
+  implicit_levels_match_icu_for_supported_mixed_paragraphs();
   streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();
   streamed_bidi_index_replays_long_neutral_runs();
   return failures == 0 ? 0 : 1;

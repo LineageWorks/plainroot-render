@@ -1,6 +1,7 @@
 #include "text_bidi_weak_source_internal.hpp"
 
 #include "text_bidi_explicit_state.hpp"
+#include "text_bidi_implicit_levels.hpp"
 #include "text_bidi_source.hpp"
 
 #include <algorithm>
@@ -124,7 +125,8 @@ void append_window_item(BidiExplicitWindow *result, std::uint32_t offset,
   if (offset < window_start || offset >= window_end)
     return;
   result->items.push_back(
-      {offset, codepoint, explicit_result.level, explicit_result.original_type,
+      {offset, codepoint, explicit_result.level, explicit_result.level,
+       explicit_result.original_type,
        explicit_result.effective_type, explicit_result.effective_type,
        explicit_result.removed_from_implicit});
 }
@@ -146,7 +148,8 @@ void apply_patches(BidiExplicitWindow *result, const BidiWeakStepResult &step) {
   }
 }
 
-void set_window_capacity(BidiExplicitWindow *result) {
+void finalize_window(BidiExplicitWindow *result) {
+  detail::apply_implicit_bidi_levels(result);
   result->retained_capacity_bytes =
       result->items.capacity() * sizeof(BidiExplicitWindowItem);
 }
@@ -294,7 +297,7 @@ BidiExplicitWindowStatus scan_window_from_state(
   }
   if (result->items.empty())
     return BidiExplicitWindowStatus::invalid_request;
-  set_window_capacity(result);
+  finalize_window(result);
   return BidiExplicitWindowStatus::ok;
 }
 

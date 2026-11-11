@@ -53,6 +53,7 @@ void append_window_item(std::vector<BidiExplicitWindowItem> *items,
     return;
   items->push_back({static_cast<std::uint32_t>(source_offset),
                     static_cast<std::uint32_t>(codepoint), resolved.level,
+                    resolved.level,
                     resolved.original_type, resolved.effective_type,
                     resolved.effective_type,
                     resolved.removed_from_implicit});

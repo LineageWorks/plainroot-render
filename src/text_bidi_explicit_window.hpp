@@ -34,6 +34,9 @@ struct BidiExplicitWindowItem final {
   std::uint32_t source_byte_offset = 0;
   std::uint32_t codepoint = 0;
   std::uint8_t explicit_level = 0;
+  /* Final after the weak, neutral, and implicit passes. The explicit-only
+   * window API leaves this equal to explicit_level. */
+  std::uint8_t resolved_level = 0;
   std::int8_t original_bidi_type = 0;
   std::int8_t explicit_bidi_type = 0;
   std::int8_t weak_bidi_type = 0;

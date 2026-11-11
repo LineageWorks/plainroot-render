@@ -10,14 +10,17 @@ bool is_neutral_type(std::int8_t type) {
          type == U_SEGMENT_SEPARATOR || type == U_BLOCK_SEPARATOR;
 }
 
-std::int8_t neutral_strong_direction(std::int8_t type) {
-  if (type == U_LEFT_TO_RIGHT)
-    return static_cast<std::int8_t>(U_LEFT_TO_RIGHT);
-  if (type == U_RIGHT_TO_LEFT)
-    return static_cast<std::int8_t>(U_RIGHT_TO_LEFT);
-  if (type == U_EUROPEAN_NUMBER || type == U_ARABIC_NUMBER)
-    return static_cast<std::int8_t>(U_RIGHT_TO_LEFT);
-  return 0;
+bool neutral_strong_direction(std::int8_t type, std::int8_t *direction) {
+  if (direction == nullptr) return false;
+  if (type == U_LEFT_TO_RIGHT || type == U_RIGHT_TO_LEFT) {
+    *direction = type;
+    return true;
+  }
+  if (type == U_EUROPEAN_NUMBER || type == U_ARABIC_NUMBER) {
+    *direction = static_cast<std::int8_t>(U_RIGHT_TO_LEFT);
+    return true;
+  }
+  return false;
 }
 
 void append_patch(BidiWeakStepResult *result, std::uint32_t start,
@@ -64,8 +67,8 @@ void accept_bidi_neutral_input(std::uint32_t source_byte_start,
                                BidiWeakPassState *state,
                                BidiWeakStepResult *result) {
   if (state == nullptr) return;
-  const auto strong = neutral_strong_direction(resolved_type);
-  if (strong != 0) {
+  std::int8_t strong = 0;
+  if (neutral_strong_direction(resolved_type, &strong)) {
     finish_bidi_neutral_sequence(state, strong, result);
     append_patch(result, source_byte_start, source_byte_end, resolved_type);
     state->previous_n_strong_type = strong;
