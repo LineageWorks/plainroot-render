@@ -54,6 +54,7 @@ struct GeneratedSource final {
   std::size_t maximum_read = static_cast<std::size_t>(-1);
   std::uint32_t fail_at = std::numeric_limits<std::uint32_t>::max();
   bool changed = false;
+  bool cancelled = false;
 };
 
 BidiSourceReadStatus
@@ -63,6 +64,8 @@ generated_read_at(void *user_data, std::uint32_t byte_offset, char *destination,
   if (bytes_read == nullptr || destination == nullptr)
     return BidiSourceReadStatus::io_error;
   *bytes_read = 0;
+  if (source.cancelled)
+    return BidiSourceReadStatus::cancelled;
   if (source.changed)
     return BidiSourceReadStatus::source_changed;
   if (byte_offset >= source.fail_at)
@@ -120,6 +123,13 @@ void streamed_bidi_source_handles_boundaries_staleness_and_failures() {
         "checkpoint query decodes a code point crossing an I/O chunk");
   check(output.items.size() == 1 && output.items.front().codepoint == 0x0627,
         "streamed window returns the complete Arabic code point");
+  storage.cancelled = true;
+  BidiExplicitWindow cancelled_output;
+  check(resolve_bidi_weak_types_window(index, source, boundary_offset, 2,
+                                       &cancelled_output) ==
+            BidiExplicitWindowStatus::cancelled,
+        "checkpoint query propagates cooperative source cancellation");
+  storage.cancelled = false;
   auto stale_source = source;
   ++stale_source.revision;
   BidiExplicitWindow stale_output;
@@ -142,6 +152,14 @@ void streamed_bidi_source_handles_boundaries_staleness_and_failures() {
             source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
             &failed_index) == BidiExplicitWindowStatus::source_read_failed,
         "I/O failures are propagated instead of producing a partial index");
+  storage.fail_at = std::numeric_limits<std::uint32_t>::max();
+  storage.cancelled = true;
+  BidiWeakIndex cancelled_index;
+  check(build_bidi_weak_index(
+            source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &cancelled_index) == BidiExplicitWindowStatus::cancelled,
+        "file-backed index construction stops when its source is cancelled");
+  storage.cancelled = false;
 
   const std::string invalid_utf8("\xc0\xaf", 2);
   GeneratedSource invalid_storage{invalid_utf8, 0, 1};
