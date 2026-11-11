@@ -19,6 +19,7 @@ namespace {
 using plainroot::render::prototype::BidiExplicitWindow;
 using plainroot::render::prototype::BidiExplicitWindowStatus;
 using plainroot::render::prototype::BidiWeakIndex;
+using plainroot::render::prototype::kBidiExplicitWindowMaximumBytes;
 using plainroot::render::prototype::build_bidi_weak_index;
 using plainroot::render::prototype::resolve_bidi_weak_types_window;
 using plainroot::render::prototype::detail::BidiParagraphSource;
@@ -325,6 +326,28 @@ void implicit_levels_match_icu_for_supported_mixed_paragraphs() {
              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL, 1);
   check_case(u"abc 1.2 \u05d0\u05d1 34",
              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0);
+
+  constexpr char16_t alphabet[] = {
+      u'a', u'\u05d0', u'\u0627', u'1', u'\u0661', u' ', u'+', u'$',
+      u',', u'!', u'\u0301'};
+  std::uint32_t random_state = 0x6d2b79f5U;
+  for (const auto direction : {
+           PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+           PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL}) {
+    const UBiDiLevel icu_level =
+        direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR ? 0 : 1;
+    for (std::size_t sample = 0; sample < 192; ++sample) {
+      random_state = random_state * 1664525U + 1013904223U;
+      const std::size_t length = 1 + random_state % 64;
+      std::u16string text;
+      text.reserve(length);
+      for (std::size_t index = 0; index < length; ++index) {
+        random_state = random_state * 1664525U + 1013904223U;
+        text.push_back(alphabet[random_state % std::size(alphabet)]);
+      }
+      check_case(text, direction, icu_level);
+    }
+  }
 }
 
 void streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph() {
@@ -364,6 +387,77 @@ void streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph() {
         "large streamed viewport performs bounded source reads");
 }
 
+void streamed_bidi_checkpoint_levels_match_icu_across_long_mixed_text() {
+  constexpr std::size_t repeat_count = 20000;
+  constexpr std::size_t repeats_per_window = 4096;
+  const std::u16string_view pattern = u"a \u05d0 12 \u0627 3 ";
+  const std::string pattern_utf8 = utf8(pattern);
+  std::vector<std::size_t> pattern_byte_offsets;
+  pattern_byte_offsets.reserve(pattern.size());
+  for (std::size_t i = 0; i < pattern.size(); ++i)
+    pattern_byte_offsets.push_back(utf8(pattern.substr(0, i)).size());
+
+  std::u16string text;
+  text.reserve(pattern.size() * repeat_count);
+  for (std::size_t i = 0; i < repeat_count; ++i) text.append(pattern);
+  const std::string paragraph = utf8(text);
+  const auto expected = icu_resolved_levels(text, 0);
+  check(!pattern_utf8.empty() && expected.size() == text.size(),
+        "ICU reference is available for the long mixed paragraph");
+  if (pattern_utf8.empty() || expected.size() != text.size()) return;
+
+  GeneratedSource storage{paragraph, 0, 997};
+  const auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x1b01);
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(
+            source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+            &index) == BidiExplicitWindowStatus::ok,
+        "long mixed paragraph creates a checkpoint index");
+  if (index.status != BidiExplicitWindowStatus::ok) return;
+  check(index.retained_capacity_bytes < paragraph.size() / 8,
+        "long mixed index retains checkpoints rather than paragraph contents");
+
+  const std::size_t window_byte_length =
+      pattern_utf8.size() * repeats_per_window;
+  check(window_byte_length <= kBidiExplicitWindowMaximumBytes,
+        "mixed checkpoint viewport remains within its bounded result size");
+  if (window_byte_length > kBidiExplicitWindowMaximumBytes) return;
+
+  for (const std::size_t first_repeat : {4600U, 8800U, 12500U, 15500U}) {
+    const auto byte_offset = first_repeat * pattern_utf8.size();
+    BidiExplicitWindow window;
+    check(resolve_bidi_weak_types_window(
+              index, source, static_cast<std::uint32_t>(byte_offset),
+              static_cast<std::uint32_t>(window_byte_length),
+              &window) == BidiExplicitWindowStatus::ok,
+          "mixed checkpoint query resolves a bounded window");
+    if (window.status != BidiExplicitWindowStatus::ok) continue;
+    check(window.source_bytes_scanned <=
+              index.checkpoint_stride_bytes + window_byte_length + 4,
+          "mixed viewport replay scans from its nearest checkpoint");
+    check(window.source_bytes_read <=
+              index.checkpoint_stride_bytes + window_byte_length +
+                  64 * 1024 + 4,
+          "mixed viewport replay keeps source I/O bounded");
+    for (const auto &item : window.items) {
+      const auto repeat = item.source_byte_offset / pattern_utf8.size();
+      const auto local_byte = item.source_byte_offset % pattern_utf8.size();
+      const auto local = std::find(pattern_byte_offsets.begin(),
+                                   pattern_byte_offsets.end(), local_byte);
+      check(local != pattern_byte_offsets.end(),
+            "checkpoint result begins on a known UTF-8 code point");
+      if (local == pattern_byte_offsets.end()) continue;
+      const auto local_index = static_cast<std::size_t>(
+          local - pattern_byte_offsets.begin());
+      const auto expected_index = repeat * pattern.size() + local_index;
+      check(expected_index < expected.size() &&
+                item.resolved_level == expected[expected_index],
+            "checkpoint-resolved implicit level matches full-paragraph ICU");
+    }
+  }
+}
+
 void streamed_bidi_index_replays_long_neutral_runs() {
   constexpr std::uint32_t stride =
       plainroot::render::prototype::kBidiWeakCheckpointStrideBytes;
@@ -400,6 +494,7 @@ int main() {
   streamed_bidi_source_handles_boundaries_staleness_and_failures();
   streamed_bidi_source_matches_borrowed_memory_results();
   implicit_levels_match_icu_for_supported_mixed_paragraphs();
+  streamed_bidi_checkpoint_levels_match_icu_across_long_mixed_text();
   streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();
   streamed_bidi_index_replays_long_neutral_runs();
   return failures == 0 ? 0 : 1;
