@@ -27,6 +27,7 @@ enum class Status {
   shaping_failed,
   unsupported_visual_runs,
   anchor_not_found,
+  cancelled,
 };
 
 struct Fragment final {

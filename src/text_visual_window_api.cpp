@@ -30,6 +30,8 @@ std::uint32_t plainroot_render_text_visual_window_status_value(
       return PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_UNSUPPORTED_VISUAL_RUNS;
     case Status::anchor_not_found:
       return PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_ANCHOR_NOT_FOUND;
+    case Status::cancelled:
+      return PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_CANCELLED;
   }
   return PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_INVALID_REQUEST;
 }

@@ -302,7 +302,14 @@ typedef enum plainroot_render_text_visual_window_status_v1 {
   PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_SHAPING_FAILED = 5,
   PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_UNSUPPORTED_VISUAL_RUNS = 6,
   PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_ANCHOR_NOT_FOUND = 7,
+  PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_CANCELLED = 8,
 } plainroot_render_text_visual_window_status_v1;
+
+/* Return nonzero when a paragraph analysis should stop. This synchronous
+ * callback runs on the calling thread, must not throw or reenter the renderer,
+ * and its user_data must remain valid until the call returns. Analysis checks
+ * between bounded stages; ICU work already in progress cannot be interrupted. */
+typedef int (*plainroot_render_text_cancel_requested_fn_v1)(void *user_data);
 
 /* Resolve one immutable paragraph once so callers can request many bounded
  * visual windows without repeating UTF-8 decoding, grapheme segmentation, or
@@ -661,6 +668,15 @@ PLAINROOT_RENDER_API plainroot_render_text_visual_paragraph_v1 *
 plainroot_render_text_visual_paragraph_create_v2(
     const plainroot_render_text_context *context,
     const plainroot_render_text_visual_paragraph_options_v2 *options);
+/* V3 adds cooperative cancellation for callers running analysis on a worker.
+ * A cancelled call returns a paragraph handle whose metrics status is
+ * PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_CANCELLED. */
+PLAINROOT_RENDER_API plainroot_render_text_visual_paragraph_v1 *
+plainroot_render_text_visual_paragraph_create_v3(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_visual_paragraph_options_v2 *options,
+    plainroot_render_text_cancel_requested_fn_v1 cancel_requested,
+    void *cancel_user_data);
 PLAINROOT_RENDER_API void plainroot_render_text_visual_paragraph_destroy_v1(
     plainroot_render_text_visual_paragraph_v1 *paragraph);
 PLAINROOT_RENDER_API int

@@ -86,7 +86,9 @@ void analyze_progressive_visual_paragraph(
     std::uint32_t paragraph_direction,
     std::uint64_t document_byte_base,
     std::size_t paragraph_scratch_budget_bytes,
-    ProgressiveParagraphAnalysis *analysis) noexcept {
+    ProgressiveParagraphAnalysis *analysis,
+    plainroot_render_text_cancel_requested_fn_v1 cancel_requested,
+    void *cancel_user_data) noexcept {
   if (analysis == nullptr) return;
   *analysis = ProgressiveParagraphAnalysis{};
   try {
@@ -107,6 +109,30 @@ void analyze_progressive_visual_paragraph(
         document_byte_base >
             std::numeric_limits<std::uint64_t>::max() - options->utf8_length)
       return;
+
+    const auto cancellation_requested = [&] {
+      return cancel_requested != nullptr &&
+             cancel_requested(cancel_user_data) != 0;
+    };
+    const auto mark_cancelled = [&] {
+      const auto source_bytes_scanned = analysis->source_bytes_scanned;
+      const auto peak_analysis_scratch_bytes =
+          analysis->peak_analysis_scratch_bytes;
+      const auto paragraph_decode_ms = analysis->paragraph_decode_ms;
+      const auto bidi_itemization_ms = analysis->bidi_itemization_ms;
+      *analysis = ProgressiveParagraphAnalysis{};
+      analysis->status = Status::cancelled;
+      analysis->document_byte_base = document_byte_base;
+      analysis->source_byte_length = options->utf8_length;
+      analysis->source_bytes_scanned = source_bytes_scanned;
+      analysis->peak_analysis_scratch_bytes = peak_analysis_scratch_bytes;
+      analysis->paragraph_decode_ms = paragraph_decode_ms;
+      analysis->bidi_itemization_ms = bidi_itemization_ms;
+    };
+    if (cancellation_requested()) {
+      mark_cancelled();
+      return;
+    }
 
     analysis->context = context;
     analysis->options = *options;
@@ -134,6 +160,10 @@ void analyze_progressive_visual_paragraph(
       return;
     }
     analysis->source_bytes_scanned = options->utf8_length;
+    if (cancellation_requested()) {
+      mark_cancelled();
+      return;
+    }
 
     std::size_t exact_analysis_bound = 0;
     if (!paragraph_analysis_scratch_upper_bound(codepoint_count,
@@ -164,6 +194,10 @@ void analyze_progressive_visual_paragraph(
       analysis->status = Status::bidi_analysis_failed;
       return;
     }
+    if (cancellation_requested()) {
+      mark_cancelled();
+      return;
+    }
     analysis->paragraph_decode_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - decode_started)
             .count();
@@ -175,6 +209,10 @@ void analyze_progressive_visual_paragraph(
         options->script_tag, &analysis->script_scratch, &analysis->runs,
         paragraph_scratch_budget_bytes, analysis->retained_scratch_bytes,
         &bidi_peak_scratch_bytes);
+    if (cancellation_requested()) {
+      mark_cancelled();
+      return;
+    }
     analysis->peak_analysis_scratch_bytes = bidi_peak_scratch_bytes;
     if (bidi_status != IcuBidiStatus::ok) {
       analysis->status = bidi_status == IcuBidiStatus::resource_limit
@@ -210,6 +248,10 @@ void analyze_progressive_visual_paragraph(
 
     if (!build_progressive_run_lookup(analysis,
                                       paragraph_scratch_budget_bytes)) {
+      return;
+    }
+    if (cancellation_requested()) {
+      mark_cancelled();
       return;
     }
 

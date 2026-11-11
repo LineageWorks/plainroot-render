@@ -55,7 +55,9 @@ void analyze_progressive_visual_paragraph(
     std::uint32_t paragraph_direction,
     std::uint64_t document_byte_base,
     std::size_t paragraph_scratch_budget_bytes,
-    ProgressiveParagraphAnalysis *analysis) noexcept;
+    ProgressiveParagraphAnalysis *analysis,
+    plainroot_render_text_cancel_requested_fn_v1 cancel_requested = nullptr,
+    void *cancel_user_data = nullptr) noexcept;
 
 bool build_progressive_run_lookup(
     ProgressiveParagraphAnalysis *analysis,

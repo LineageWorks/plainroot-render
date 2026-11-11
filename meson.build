@@ -1,7 +1,7 @@
 project(
   'plainroot-render',
   'cpp',
-  version: '0.15.0',
+  version: '0.16.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -196,6 +196,17 @@ text_visual_paragraph_range_layout_tests = executable(
 test('render bounded visual paragraph range layout positions',
      text_visual_paragraph_range_layout_tests,
      timeout: 120)
+
+text_visual_paragraph_cancel_tests = executable(
+  'plainroot-render-text-visual-paragraph-cancel-tests',
+  'tests/text_visual_paragraph_cancel_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('render cancellable visual paragraph analysis',
+     text_visual_paragraph_cancel_tests)
 
 text_bidi_explicit_window_tests = executable(
   'plainroot-render-text-bidi-explicit-window-tests',
