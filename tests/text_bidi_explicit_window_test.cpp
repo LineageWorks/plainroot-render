@@ -20,7 +20,9 @@ namespace {
 using plainroot::render::prototype::BidiExplicitWindow;
 using plainroot::render::prototype::BidiExplicitIndex;
 using plainroot::render::prototype::BidiExplicitWindowStatus;
+using plainroot::render::prototype::BidiWeakIndex;
 using plainroot::render::prototype::build_bidi_explicit_index;
+using plainroot::render::prototype::build_bidi_weak_index;
 using plainroot::render::prototype::resolve_bidi_explicit_window;
 using plainroot::render::prototype::resolve_bidi_weak_types_window;
 
@@ -367,10 +369,51 @@ void large_source_retains_only_the_requested_window() {
   if (weak_status == BidiExplicitWindowStatus::ok) {
     check(weak_output.items.size() == window_size,
           "large weak bidi pass retains only the requested window");
-    check(weak_output.source_bytes_scanned == source_size * 2,
-          "weak bidi pass reports its explicit and weak paragraph scans");
+    check(weak_output.source_bytes_scanned == source_size,
+          "weak bidi pass reports its paragraph scan");
     check(weak_output.retained_capacity_bytes < source_size / 8,
           "large weak bidi result capacity stays bounded by the window");
+  }
+
+  BidiWeakIndex weak_index;
+  const auto weak_index_status = build_bidi_weak_index(
+      source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, &weak_index);
+  check(weak_index_status == BidiExplicitWindowStatus::ok,
+        "large weak bidi checkpoint index builds");
+  if (weak_index_status == BidiExplicitWindowStatus::ok) {
+    check(weak_index.source_bytes_scanned == source_size,
+          "weak bidi index scans the borrowed paragraph once");
+    check(weak_index.retained_capacity_bytes <=
+              (source_size / weak_index.checkpoint_stride_bytes + 2) *
+                  (sizeof(plainroot::render::prototype::BidiWeakCheckpoint) +
+                   sizeof(plainroot::render::prototype::BidiWeakTerminatorRun)),
+          "weak bidi index memory is bounded by checkpoints and long runs");
+    constexpr std::size_t profile_size = 256 * 1024 * 1024;
+    constexpr std::size_t profile_checkpoints =
+        profile_size /
+            plainroot::render::prototype::kBidiWeakCheckpointStrideBytes +
+        2;
+    check(profile_checkpoints *
+                  (sizeof(plainroot::render::prototype::BidiWeakCheckpoint) +
+                   sizeof(plainroot::render::prototype::BidiWeakTerminatorRun)) <
+              64 * 1024 * 1024,
+          "projected weak checkpoints and long runs fit the scratch budget");
+
+    BidiExplicitWindow weak_replayed;
+    check(resolve_bidi_weak_types_window(
+              weak_index, source, source_size - window_size, window_size,
+              &weak_replayed) == BidiExplicitWindowStatus::ok,
+          "weak bidi checkpoint resolves a large paragraph tail window");
+    check(weak_replayed.source_bytes_scanned <=
+              weak_index.checkpoint_stride_bytes + window_size,
+          "ordinary weak viewport replay stays near its checkpoint");
+    check(weak_replayed.items.size() == weak_output.items.size(),
+          "weak checkpoint returns the same window size as the one-shot pass");
+    if (weak_replayed.items.size() == weak_output.items.size())
+      for (std::size_t i = 0; i < weak_output.items.size(); ++i)
+        check(weak_replayed.items[i].weak_bidi_type ==
+                  weak_output.items[i].weak_bidi_type,
+              "weak checkpoint classes match the full paragraph scan");
   }
 
   BidiExplicitIndex index;
@@ -497,6 +540,168 @@ void weak_types_resolve_rules_one_through_seven() {
         "unsupported isolate result does not expose partial weak classes");
 }
 
+void weak_checkpoints_replay_long_terminator_runs_with_bounded_reads() {
+  constexpr std::size_t stride =
+      plainroot::render::prototype::kBidiWeakCheckpointStrideBytes;
+  const std::string rtl_prefix = utf8(u"\u05d0");
+  const std::size_t terminator_run_length = stride * 3 + 19;
+  const std::string paragraph =
+      rtl_prefix + std::string(stride - rtl_prefix.size(), ' ') +
+      std::string(terminator_run_length, '$') + "5";
+  const std::size_t target = stride * 2 + 37;
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
+            &index) == BidiExplicitWindowStatus::ok,
+        "weak checkpoints index a terminator run spanning multiple blocks");
+  if (index.status != BidiExplicitWindowStatus::ok) return;
+
+  BidiExplicitWindow reference;
+  check(resolve_bidi_weak_types_window(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
+            target, 1, &reference) == BidiExplicitWindowStatus::ok,
+        "one-shot analysis resolves a terminator inside the long run");
+  BidiExplicitWindow replayed;
+  check(resolve_bidi_weak_types_window(index, paragraph, target, 1,
+                                       &replayed) ==
+            BidiExplicitWindowStatus::ok,
+        "checkpoint replay resolves a terminator inside the long run");
+  check(reference.items.size() == 1 && replayed.items.size() == 1,
+        "both analyses return only the requested terminator");
+  if (reference.items.size() == 1 && replayed.items.size() == 1) {
+    check(reference.items.front().weak_bidi_type == U_EUROPEAN_NUMBER,
+          "terminators adjacent to the following EN resolve to EN");
+    check(replayed.items.front().weak_bidi_type ==
+              reference.items.front().weak_bidi_type,
+          "checkpointed long-run class matches the one-shot result");
+  }
+  check(replayed.source_bytes_scanned < 128,
+        "pre-resolved ET checkpoint avoids scanning the rest of a long run");
+
+  const std::string rtl_suffix = utf8(u"\u05d0");
+  const std::string neutral_paragraph =
+      rtl_prefix + std::string(stride + 1 - rtl_prefix.size(), ' ') +
+      std::string(terminator_run_length, '$') + rtl_suffix;
+  BidiWeakIndex neutral_index;
+  check(build_bidi_weak_index(
+            neutral_paragraph,
+            PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
+            &neutral_index) == BidiExplicitWindowStatus::ok,
+        "weak checkpoints index a terminator run resolved by RTL context");
+  if (neutral_index.status != BidiExplicitWindowStatus::ok) return;
+  check(neutral_index.long_terminator_runs.size() == 1,
+        "index records a long terminator run that starts after a checkpoint");
+
+  BidiExplicitWindow neutral_reference;
+  BidiExplicitWindow neutral_replayed;
+  check(resolve_bidi_weak_types_window(
+            neutral_paragraph,
+            PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, target, 1,
+            &neutral_reference) == BidiExplicitWindowStatus::ok,
+        "one-shot analysis resolves an unbounded terminator run as neutral");
+  check(resolve_bidi_weak_types_window(neutral_index, neutral_paragraph,
+                                       target, 1, &neutral_replayed) ==
+            BidiExplicitWindowStatus::ok,
+        "checkpoint replay resolves an unbounded terminator run as neutral");
+  check(neutral_reference.items.size() == 1 &&
+            neutral_replayed.items.size() == 1,
+        "neutral-run analyses return only the requested terminator");
+  if (neutral_reference.items.size() == 1 &&
+      neutral_replayed.items.size() == 1) {
+    check(neutral_reference.items.front().weak_bidi_type ==
+              U_OTHER_NEUTRAL,
+          "terminators without adjacent EN resolve to neutral");
+    check(neutral_replayed.items.front().weak_bidi_type ==
+              neutral_reference.items.front().weak_bidi_type,
+          "checkpoint keeps the ET run's resolved class, not its suffix class");
+  }
+  check(neutral_replayed.source_bytes_scanned < 128,
+        "neutral ET replay reads only from the nearby checkpoint");
+
+  const std::size_t run_start = stride + 1;
+  BidiExplicitWindow start_reference;
+  BidiExplicitWindow start_replayed;
+  check(resolve_bidi_weak_types_window(
+            neutral_paragraph,
+            PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, run_start, 1,
+            &start_reference) == BidiExplicitWindowStatus::ok,
+        "one-shot analysis resolves the first terminator in the long run");
+  check(resolve_bidi_weak_types_window(neutral_index, neutral_paragraph,
+                                       run_start, 1, &start_replayed) ==
+            BidiExplicitWindowStatus::ok,
+        "checkpoint replay resolves a long run starting just after a block");
+  check(start_reference.items.size() == 1 && start_replayed.items.size() == 1,
+        "run-start analyses return one terminator");
+  if (start_reference.items.size() == 1 && start_replayed.items.size() == 1)
+    check(start_replayed.items.front().weak_bidi_type ==
+              start_reference.items.front().weak_bidi_type,
+          "run-start checkpoint replay matches full analysis");
+  check(start_replayed.source_bytes_scanned < 128,
+        "long-run metadata bounds replay when the query starts at run start");
+}
+
+void weak_checkpoints_preserve_boundary_context() {
+  constexpr std::size_t stride =
+      plainroot::render::prototype::kBidiWeakCheckpointStrideBytes;
+  const auto check_single = [&](const std::string& paragraph,
+                                std::uint32_t direction, std::size_t offset,
+                                std::size_t length, std::int8_t expected,
+                                std::string_view label) {
+    BidiWeakIndex index;
+    check(build_bidi_weak_index(paragraph, direction, &index) ==
+              BidiExplicitWindowStatus::ok,
+          std::string(label) + ": checkpoint index builds");
+    if (index.status != BidiExplicitWindowStatus::ok) return;
+
+    BidiExplicitWindow reference;
+    BidiExplicitWindow replayed;
+    check(resolve_bidi_weak_types_window(paragraph, direction, offset, length,
+                                         &reference) ==
+              BidiExplicitWindowStatus::ok,
+          std::string(label) + ": reference window resolves");
+    check(resolve_bidi_weak_types_window(index, paragraph, offset, length,
+                                         &replayed) ==
+              BidiExplicitWindowStatus::ok,
+          std::string(label) + ": checkpoint window resolves");
+    check(reference.items.size() == 1 && replayed.items.size() == 1,
+          std::string(label) + ": each query returns one code point");
+    if (reference.items.size() == 1 && replayed.items.size() == 1) {
+      check(reference.items.front().weak_bidi_type == expected,
+            std::string(label) + ": reference class matches expectation");
+      check(replayed.items.front().weak_bidi_type == expected,
+            std::string(label) + ": checkpoint preserves boundary state");
+    }
+  };
+
+  const std::string rtl = utf8(u"\u05d0");
+  const std::string combining = utf8(u"\u0301");
+  const std::string mark_paragraph =
+      rtl + std::string(stride - rtl.size() - 1, ' ') + "A" + combining;
+  check_single(mark_paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
+               stride, combining.size(), U_LEFT_TO_RIGHT,
+               "W1 combining mark across checkpoint");
+
+  const std::string alef = utf8(u"\u0627");
+  const std::string arabic_number_paragraph =
+      std::string(stride - alef.size(), ' ') + alef + "1";
+  check_single(arabic_number_paragraph,
+               PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, stride,
+               1, U_ARABIC_NUMBER, "W2 Arabic number across checkpoint");
+
+  const std::string separator_paragraph =
+      rtl + std::string(stride - rtl.size() - 1, ' ') + "1.2";
+  check_single(separator_paragraph,
+               PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, stride,
+               1, U_EUROPEAN_NUMBER,
+               "W4 separator sequence across checkpoint");
+
+  const std::string w7_paragraph = std::string(stride - 1, ' ') + "A1";
+  check_single(w7_paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
+               stride, 1, U_LEFT_TO_RIGHT,
+               "W7 prior strong direction across checkpoint");
+}
+
 }  // namespace
 
 int main() {
@@ -505,5 +710,7 @@ int main() {
   checkpoints_preserve_open_override_state();
   large_source_retains_only_the_requested_window();
   weak_types_resolve_rules_one_through_seven();
+  weak_checkpoints_replay_long_terminator_runs_with_bounded_reads();
+  weak_checkpoints_preserve_boundary_context();
   return failures == 0 ? 0 : 1;
 }

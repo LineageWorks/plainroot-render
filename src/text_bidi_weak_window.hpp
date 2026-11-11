@@ -2,14 +2,56 @@
 #define PLAINROOT_RENDER_TEXT_BIDI_WEAK_WINDOW_HPP
 
 #include "text_bidi_explicit_window.hpp"
+#include "text_bidi_weak_state.hpp"
+
+#include <vector>
 
 namespace plainroot::render::prototype {
+
+inline constexpr std::uint32_t kBidiWeakCheckpointStrideBytes = 64 * 1024;
+
+struct BidiWeakCheckpoint final {
+  std::uint32_t source_byte_offset = 0;
+  detail::BidiWeakPassState state{};
+};
+
+struct BidiWeakTerminatorRun final {
+  std::uint32_t source_byte_start = 0;
+  std::uint32_t source_byte_end = 0;
+  std::int8_t resolved_type = 0;
+};
+
+struct BidiWeakIndex final {
+  BidiExplicitWindowStatus status = BidiExplicitWindowStatus::invalid_request;
+  const char* borrowed_source = nullptr;
+  std::size_t source_byte_length = 0;
+  std::uint8_t paragraph_level = 0;
+  std::uint32_t checkpoint_stride_bytes = 0;
+  std::uint64_t source_bytes_scanned = 0;
+  std::size_t retained_capacity_bytes = 0;
+  std::vector<BidiWeakCheckpoint> checkpoints;
+  std::vector<BidiWeakTerminatorRun> long_terminator_runs;
+};
 
 /* Apply UAX #9 W1-W7 to one bounded output window. The paragraph is rescanned
  * from its start to keep memory proportional to the requested window. Isolates
  * are rejected until weak resolution follows isolating run sequences. */
 BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
+    std::size_t window_byte_offset, std::size_t window_byte_length,
+    BidiExplicitWindow *result) noexcept;
+
+/* Build weak-rule checkpoints over an immutable borrowed paragraph. Each
+ * checkpoint captures the explicit and W1-W7 state immediately before its
+ * source byte offset. Isolates remain unsupported. */
+BidiExplicitWindowStatus build_bidi_weak_index(
+    std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
+    BidiWeakIndex *result) noexcept;
+
+/* Resolve a bounded window from the nearest weak-state checkpoint. A query may
+ * scan beyond its end to finish a weak sequence that intersects the window. */
+BidiExplicitWindowStatus resolve_bidi_weak_types_window(
+    const BidiWeakIndex& index, std::string_view paragraph_utf8,
     std::size_t window_byte_offset, std::size_t window_byte_length,
     BidiExplicitWindow *result) noexcept;
 

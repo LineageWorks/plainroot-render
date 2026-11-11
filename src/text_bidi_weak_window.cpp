@@ -1,46 +1,300 @@
 #include "text_bidi_weak_window.hpp"
 
 #include "text_bidi_explicit_state.hpp"
+#include "text_bidi_weak_state.hpp"
 
-#include <unicode/uchar.h>
-
+#include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
+#include <utility>
 #include <vector>
+
+#include <plainroot/render/text.h>
+#include <unicode/uchar.h>
 
 namespace plainroot::render::prototype {
 namespace {
 
-using detail::ExplicitCodepointResult;
+using detail::BidiWeakPassState;
+using detail::BidiWeakStepResult;
+using detail::BidiWeakTypePatch;
+using detail::find_paragraph_level;
+using detail::initial_bidi_weak_state;
 using detail::next_codepoint;
-using detail::process_explicit_codepoint;
+using detail::process_bidi_weak_codepoint;
 
-constexpr std::size_t kNoWindowItem = std::numeric_limits<std::size_t>::max();
-
-bool is_isolate_type(UCharDirection type) {
-  return type == U_LEFT_TO_RIGHT_ISOLATE || type == U_RIGHT_TO_LEFT_ISOLATE ||
-         type == U_FIRST_STRONG_ISOLATE || type == U_POP_DIRECTIONAL_ISOLATE;
+bool valid_paragraph_direction(std::uint32_t direction) {
+  return direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO ||
+         direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR ||
+         direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL;
 }
 
-std::int8_t resolve_weak_separator(std::int8_t separator, std::int8_t previous,
-                                   std::int8_t next) {
-  if (separator == U_EUROPEAN_NUMBER_SEPARATOR &&
-      previous == U_EUROPEAN_NUMBER && next == U_EUROPEAN_NUMBER)
-    return static_cast<std::int8_t>(U_EUROPEAN_NUMBER);
-  if (separator != U_COMMON_NUMBER_SEPARATOR)
-    return static_cast<std::int8_t>(U_OTHER_NEUTRAL);
-  if (previous == U_EUROPEAN_NUMBER && next == U_EUROPEAN_NUMBER)
-    return static_cast<std::int8_t>(U_EUROPEAN_NUMBER);
-  if (previous == U_ARABIC_NUMBER && next == U_ARABIC_NUMBER)
-    return static_cast<std::int8_t>(U_ARABIC_NUMBER);
-  return static_cast<std::int8_t>(U_OTHER_NEUTRAL);
+bool valid_window_request(std::string_view paragraph, std::size_t offset,
+                          std::size_t length) {
+  return !paragraph.empty() &&
+         paragraph.size() <= static_cast<std::size_t>(INT32_MAX) &&
+         length != 0 && length <= kBidiExplicitWindowMaximumBytes &&
+         offset <= paragraph.size() && length <= paragraph.size() - offset &&
+         detail::is_utf8_boundary(paragraph, offset) &&
+         detail::is_utf8_boundary(paragraph, offset + length);
 }
 
-void set_window_type(BidiExplicitWindow *result, std::size_t index,
-                     std::int8_t type) {
-  if (index != kNoWindowItem && index < result->items.size())
-    result->items[index].weak_bidi_type = type;
+BidiExplicitWindowStatus choose_paragraph_level(
+    std::string_view paragraph, std::uint32_t direction,
+    std::uint32_t *level, std::uint64_t *bytes_scanned) {
+  if (level == nullptr || !valid_paragraph_direction(direction))
+    return BidiExplicitWindowStatus::invalid_request;
+  if (direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO)
+    return find_paragraph_level(paragraph, level, bytes_scanned);
+  *level = direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL ? 1 : 0;
+  return BidiExplicitWindowStatus::ok;
+}
+
+void append_window_item(BidiExplicitWindow *result, std::uint32_t offset,
+                        UChar32 codepoint,
+                        const detail::ExplicitCodepointResult& explicit_result,
+                        std::size_t window_start, std::size_t window_end) {
+  if (offset < window_start || offset >= window_end) return;
+  result->items.push_back(
+      {offset, static_cast<std::uint32_t>(codepoint),
+       explicit_result.level, explicit_result.original_type,
+       explicit_result.effective_type, explicit_result.effective_type,
+       explicit_result.removed_from_implicit});
+}
+
+void apply_patches(BidiExplicitWindow *result, const BidiWeakStepResult& step) {
+  for (std::uint8_t patch_index = 0; patch_index < step.patch_count;
+       ++patch_index) {
+    const BidiWeakTypePatch& patch = step.patches[patch_index];
+    auto item = std::lower_bound(
+        result->items.begin(), result->items.end(), patch.source_byte_start,
+        [](const BidiExplicitWindowItem& candidate, std::uint32_t offset) {
+          return candidate.source_byte_offset < offset;
+        });
+    while (item != result->items.end() &&
+           item->source_byte_offset < patch.source_byte_end) {
+      item->weak_bidi_type = patch.type;
+      ++item;
+    }
+  }
+}
+
+void set_window_capacity(BidiExplicitWindow *result) {
+  result->retained_capacity_bytes =
+      result->items.capacity() * sizeof(BidiExplicitWindowItem);
+}
+
+void cache_et_run_resolution(BidiWeakIndex *index, std::uint32_t run_start,
+                             std::uint32_t run_end,
+                             std::int8_t resolved_type) {
+  const auto first = std::upper_bound(
+      index->checkpoints.begin(), index->checkpoints.end(), run_start,
+      [](std::uint32_t offset, const BidiWeakCheckpoint& checkpoint) {
+        return offset < checkpoint.source_byte_offset;
+      });
+  const auto last = std::upper_bound(
+      first, index->checkpoints.end(), run_end,
+      [](std::uint32_t offset, const BidiWeakCheckpoint& checkpoint) {
+        return offset < checkpoint.source_byte_offset;
+      });
+  for (auto checkpoint = first; checkpoint != last; ++checkpoint) {
+    auto& state = checkpoint->state;
+    if (!state.pending_et_run ||
+        state.pending_et_start_byte_offset != run_start)
+      continue;
+    state.pending_et_resolution_known = true;
+    state.pending_et_resolved_type = resolved_type;
+  }
+}
+
+BidiWeakTerminatorRun make_long_et_run(std::uint32_t run_start,
+                                       std::uint32_t run_end,
+                                       std::int8_t resolved_type) {
+  return {run_start, run_end, resolved_type};
+}
+
+BidiExplicitWindowStatus scan_window_from_state(
+    std::string_view paragraph, std::size_t scan_start,
+    std::size_t window_start, std::size_t window_end, bool stop_after_window,
+    BidiWeakPassState state,
+    const std::vector<BidiWeakTerminatorRun> *long_terminator_runs,
+    BidiExplicitWindow *result) {
+  if (scan_start > window_start || window_start >= window_end ||
+      window_end > paragraph.size() ||
+      !detail::is_utf8_boundary(paragraph, scan_start))
+    return BidiExplicitWindowStatus::invalid_request;
+
+  bool pending_et_intersects_window = false;
+  std::size_t long_terminator_run_index = 0;
+  if (long_terminator_runs != nullptr) {
+    const auto run = std::lower_bound(
+        long_terminator_runs->begin(), long_terminator_runs->end(), scan_start,
+        [](const BidiWeakTerminatorRun& candidate, std::size_t offset) {
+          return candidate.source_byte_start < offset;
+        });
+    long_terminator_run_index =
+        static_cast<std::size_t>(run - long_terminator_runs->begin());
+  }
+  std::size_t offset = scan_start;
+  while (offset < paragraph.size()) {
+    const std::size_t source_start = offset;
+    UChar32 codepoint = 0;
+    if (!next_codepoint(paragraph, &offset, &codepoint))
+      return BidiExplicitWindowStatus::invalid_utf8;
+    result->source_bytes_scanned += offset - source_start;
+
+    if (long_terminator_runs != nullptr &&
+        long_terminator_run_index < long_terminator_runs->size() &&
+        (*long_terminator_runs)[long_terminator_run_index]
+                .source_byte_start == source_start) {
+      const auto& long_run =
+          (*long_terminator_runs)[long_terminator_run_index];
+      state.pending_et_run = true;
+      state.pending_et_start_byte_offset =
+          long_run.source_byte_start;
+      state.pending_et_preceded_by_en =
+          !state.pending_separator &&
+          state.previous_resolved_type == U_EUROPEAN_NUMBER;
+      state.pending_et_preceded_by_l =
+          state.previous_w7_strong == U_LEFT_TO_RIGHT;
+      state.pending_et_resolution_known = true;
+      state.pending_et_resolved_type = long_run.resolved_type;
+      ++long_terminator_run_index;
+    }
+
+    BidiWeakStepResult step;
+    const bool had_pending_et = state.pending_et_run;
+    const auto status = process_bidi_weak_codepoint(
+        codepoint, static_cast<std::uint32_t>(source_start),
+        static_cast<std::uint32_t>(offset), &state, &step);
+    if (status != BidiExplicitWindowStatus::ok) {
+      result->items.clear();
+      return status;
+    }
+
+    append_window_item(result, static_cast<std::uint32_t>(source_start),
+                       codepoint, step.explicit_result, window_start,
+                       window_end);
+    if (step.weak_input_type == U_EUROPEAN_NUMBER_TERMINATOR &&
+        source_start >= window_start && source_start < window_end &&
+        !state.pending_et_resolution_known)
+      pending_et_intersects_window = true;
+    apply_patches(result, step);
+    if (had_pending_et && !state.pending_et_run)
+      pending_et_intersects_window = false;
+
+    const bool pending_separator_intersects_window =
+        state.pending_separator &&
+        state.pending_separator_byte_offset >= window_start &&
+        state.pending_separator_byte_offset < window_end;
+    if (stop_after_window && offset >= window_end &&
+        !pending_et_intersects_window && !pending_separator_intersects_window)
+      break;
+  }
+
+  if (offset == paragraph.size()) {
+    BidiWeakStepResult final_step;
+    detail::finish_bidi_weak_pass(static_cast<std::uint32_t>(paragraph.size()),
+                                  &state, &final_step);
+    apply_patches(result, final_step);
+  }
+
+  if (result->items.empty()) return BidiExplicitWindowStatus::invalid_request;
+  set_window_capacity(result);
+  return BidiExplicitWindowStatus::ok;
+}
+
+BidiExplicitWindowStatus build_weak_index(
+    std::string_view paragraph, std::uint32_t paragraph_direction,
+    BidiWeakIndex *result) {
+  if (paragraph.empty() ||
+      paragraph.size() > static_cast<std::size_t>(INT32_MAX) ||
+      !valid_paragraph_direction(paragraph_direction))
+    return BidiExplicitWindowStatus::invalid_request;
+
+  BidiWeakIndex next;
+  next.checkpoint_stride_bytes = kBidiWeakCheckpointStrideBytes;
+  std::uint32_t paragraph_level = 0;
+  auto status = choose_paragraph_level(paragraph, paragraph_direction,
+                                       &paragraph_level,
+                                       &next.source_bytes_scanned);
+  if (status != BidiExplicitWindowStatus::ok) return status;
+  next.paragraph_level = static_cast<std::uint8_t>(paragraph_level);
+
+  const std::size_t maximum_checkpoints =
+      paragraph.size() / kBidiWeakCheckpointStrideBytes + 2;
+  next.checkpoints.reserve(maximum_checkpoints);
+  next.long_terminator_runs.reserve(maximum_checkpoints);
+  BidiWeakPassState state = initial_bidi_weak_state(next.paragraph_level);
+  next.checkpoints.push_back({0, state});
+  std::size_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
+  std::size_t offset = 0;
+  while (offset < paragraph.size()) {
+    if (offset >= next_checkpoint_offset) {
+      next.checkpoints.push_back(
+          {static_cast<std::uint32_t>(offset), state});
+      next_checkpoint_offset += kBidiWeakCheckpointStrideBytes;
+    }
+
+    const std::size_t source_start = offset;
+    UChar32 codepoint = 0;
+    if (!next_codepoint(paragraph, &offset, &codepoint))
+      return BidiExplicitWindowStatus::invalid_utf8;
+    next.source_bytes_scanned += offset - source_start;
+    BidiWeakStepResult ignored;
+    const bool had_pending_et = state.pending_et_run;
+    const auto pending_et_start = state.pending_et_start_byte_offset;
+    const bool pending_et_preceded_by_en = state.pending_et_preceded_by_en;
+    const bool pending_et_resolution_known =
+        state.pending_et_resolution_known;
+    const auto pending_et_resolved_type = state.pending_et_resolved_type;
+    status = process_bidi_weak_codepoint(
+        codepoint, static_cast<std::uint32_t>(source_start),
+        static_cast<std::uint32_t>(offset), &state, &ignored);
+    if (status != BidiExplicitWindowStatus::ok) return status;
+    if (had_pending_et && !state.pending_et_run) {
+      const auto resolved_type = pending_et_resolution_known
+                                     ? pending_et_resolved_type
+                                     : static_cast<std::int8_t>(
+                                           pending_et_preceded_by_en ||
+                                                   ignored.weak_input_type ==
+                                                       U_EUROPEAN_NUMBER
+                                               ? U_EUROPEAN_NUMBER
+                                               : U_OTHER_NEUTRAL);
+      cache_et_run_resolution(&next, pending_et_start,
+                              static_cast<std::uint32_t>(source_start),
+                              resolved_type);
+      if (source_start - pending_et_start > kBidiWeakCheckpointStrideBytes)
+        next.long_terminator_runs.push_back(make_long_et_run(
+            pending_et_start, static_cast<std::uint32_t>(source_start),
+            resolved_type));
+    }
+  }
+
+  if (state.pending_et_run) {
+    const auto pending_et_start = state.pending_et_start_byte_offset;
+    BidiWeakStepResult final_step;
+    detail::finish_bidi_weak_pass(static_cast<std::uint32_t>(paragraph.size()),
+                                  &state, &final_step);
+    cache_et_run_resolution(&next, pending_et_start,
+                            static_cast<std::uint32_t>(paragraph.size()),
+                            state.previous_resolved_type);
+    if (paragraph.size() - pending_et_start >
+        kBidiWeakCheckpointStrideBytes)
+      next.long_terminator_runs.push_back(make_long_et_run(
+          pending_et_start, static_cast<std::uint32_t>(paragraph.size()),
+          state.previous_resolved_type));
+  }
+
+  next.borrowed_source = paragraph.data();
+  next.source_byte_length = paragraph.size();
+  next.retained_capacity_bytes =
+      next.checkpoints.capacity() * sizeof(BidiWeakCheckpoint) +
+      next.long_terminator_runs.capacity() * sizeof(BidiWeakTerminatorRun);
+  next.status = BidiExplicitWindowStatus::ok;
+  *result = std::move(next);
+  return result->status;
 }
 
 }  // namespace
@@ -49,167 +303,90 @@ BidiExplicitWindowStatus resolve_bidi_weak_types_window(
     std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
     std::size_t window_byte_offset, std::size_t window_byte_length,
     BidiExplicitWindow *result) noexcept {
-  if (result == nullptr)
-    return BidiExplicitWindowStatus::invalid_request;
-  const auto explicit_status = resolve_bidi_explicit_window(
-      paragraph_utf8, paragraph_direction, window_byte_offset,
-      window_byte_length, result);
-  if (explicit_status != BidiExplicitWindowStatus::ok)
-    return explicit_status;
+  if (result == nullptr) return BidiExplicitWindowStatus::invalid_request;
+  *result = BidiExplicitWindow{};
+  if (!valid_window_request(paragraph_utf8, window_byte_offset,
+                            window_byte_length)) {
+    result->status = BidiExplicitWindowStatus::invalid_request;
+    return result->status;
+  }
 
   try {
-    BidiExplicitState state{};
-    state.stack[0].level = result->paragraph_level;
-    std::int8_t previous_w1 = static_cast<std::int8_t>(
-        result->paragraph_level == 0 ? U_LEFT_TO_RIGHT : U_RIGHT_TO_LEFT);
-    std::int8_t previous_w2_strong = previous_w1;
-    std::int8_t previous_w7_strong = previous_w1;
-    std::int8_t previous_w4_input_type = previous_w1;
-    std::int8_t previous_resolved_type = previous_w1;
-
-    bool pending_separator = false;
-    std::int8_t pending_separator_type = 0;
-    std::int8_t pending_separator_previous_type = 0;
-    bool pending_separator_preceded_by_l = false;
-    std::size_t pending_separator_index = kNoWindowItem;
-    std::vector<std::size_t> pending_et_indices;
-    bool pending_et_run = false;
-    bool pending_et_preceded_by_en = false;
-    bool pending_et_preceded_by_l = false;
-
-    std::size_t item_index = 0;
-    std::size_t offset = 0;
-    while (offset < paragraph_utf8.size()) {
-      const std::size_t source_offset = offset;
-      UChar32 codepoint = 0;
-      if (!next_codepoint(paragraph_utf8, &offset, &codepoint)) {
-        result->items.clear();
-        result->status = BidiExplicitWindowStatus::invalid_utf8;
-        return result->status;
-      }
-      result->source_bytes_scanned += offset - source_offset;
-
-      const auto original_type = u_charDirection(codepoint);
-      if (is_isolate_type(original_type)) {
-        result->items.clear();
-        result->status = BidiExplicitWindowStatus::unsupported_isolates;
-        return result->status;
-      }
-
-      std::size_t visible_index = kNoWindowItem;
-      while (item_index < result->items.size() &&
-             result->items[item_index].source_byte_offset < source_offset)
-        ++item_index;
-      if (item_index < result->items.size() &&
-          result->items[item_index].source_byte_offset == source_offset)
-        visible_index = item_index++;
-
-      ExplicitCodepointResult explicit_result;
-      const auto explicit_codepoint_status =
-          process_explicit_codepoint(codepoint, &state, &explicit_result);
-      if (explicit_codepoint_status != BidiExplicitWindowStatus::ok) {
-        result->items.clear();
-        result->status = explicit_codepoint_status;
-        return result->status;
-      }
-      if (explicit_result.removed_from_implicit)
-        continue;
-
-      std::int8_t type = explicit_result.effective_type;
-      if (type == U_DIR_NON_SPACING_MARK)
-        type = previous_w1;
-      previous_w1 = type;
-
-      if (type == U_EUROPEAN_NUMBER &&
-          previous_w2_strong == U_RIGHT_TO_LEFT_ARABIC)
-        type = static_cast<std::int8_t>(U_ARABIC_NUMBER);
-      if (type == U_LEFT_TO_RIGHT || type == U_RIGHT_TO_LEFT ||
-          type == U_RIGHT_TO_LEFT_ARABIC)
-        previous_w2_strong = type;
-      if (type == U_RIGHT_TO_LEFT_ARABIC)
-        type = static_cast<std::int8_t>(U_RIGHT_TO_LEFT);
-
-      if (pending_separator) {
-        previous_resolved_type = resolve_weak_separator(
-            pending_separator_type, pending_separator_previous_type, type);
-        const std::int8_t visible_type =
-            previous_resolved_type == U_EUROPEAN_NUMBER &&
-                    pending_separator_preceded_by_l
-                ? static_cast<std::int8_t>(U_LEFT_TO_RIGHT)
-                : previous_resolved_type;
-        set_window_type(result, pending_separator_index, visible_type);
-        pending_separator = false;
-        pending_separator_index = kNoWindowItem;
-      }
-
-      if (pending_et_run && type != U_EUROPEAN_NUMBER_TERMINATOR) {
-        const bool european_number_run =
-            pending_et_preceded_by_en || type == U_EUROPEAN_NUMBER;
-        const std::int8_t et_type = static_cast<std::int8_t>(
-            european_number_run ? U_EUROPEAN_NUMBER : U_OTHER_NEUTRAL);
-        const std::int8_t visible_et_type =
-            european_number_run && pending_et_preceded_by_l
-                ? static_cast<std::int8_t>(U_LEFT_TO_RIGHT)
-                : et_type;
-        for (const std::size_t index : pending_et_indices)
-          set_window_type(result, index, visible_et_type);
-        previous_resolved_type = et_type;
-        pending_et_indices.clear();
-        pending_et_run = false;
-      }
-
-      if (type == U_EUROPEAN_NUMBER_SEPARATOR ||
-          type == U_COMMON_NUMBER_SEPARATOR) {
-        pending_separator = true;
-        pending_separator_type = type;
-        pending_separator_previous_type = previous_w4_input_type;
-        pending_separator_preceded_by_l = previous_w7_strong == U_LEFT_TO_RIGHT;
-        pending_separator_index = visible_index;
-        previous_w4_input_type = type;
-        continue;
-      }
-
-      if (type == U_EUROPEAN_NUMBER_TERMINATOR) {
-        if (!pending_et_run) {
-          pending_et_run = true;
-          pending_et_preceded_by_en =
-              previous_resolved_type == U_EUROPEAN_NUMBER;
-          pending_et_preceded_by_l = previous_w7_strong == U_LEFT_TO_RIGHT;
-        }
-        if (visible_index != kNoWindowItem)
-          pending_et_indices.push_back(visible_index);
-        previous_w4_input_type = type;
-        continue;
-      }
-
-      std::int8_t resolved_type = type;
-      if (resolved_type == U_EUROPEAN_NUMBER &&
-          previous_w7_strong == U_LEFT_TO_RIGHT)
-        resolved_type = static_cast<std::int8_t>(U_LEFT_TO_RIGHT);
-      set_window_type(result, visible_index, resolved_type);
-      previous_resolved_type = type;
-      previous_w4_input_type = type;
-      if (type == U_LEFT_TO_RIGHT || type == U_RIGHT_TO_LEFT)
-        previous_w7_strong = type;
+    std::uint32_t paragraph_level = 0;
+    auto status = choose_paragraph_level(
+        paragraph_utf8, paragraph_direction, &paragraph_level,
+        &result->source_bytes_scanned);
+    if (status != BidiExplicitWindowStatus::ok) {
+      result->status = status;
+      return status;
     }
-
-    if (pending_separator) {
-      previous_resolved_type = static_cast<std::int8_t>(U_OTHER_NEUTRAL);
-      set_window_type(result, pending_separator_index, previous_resolved_type);
-    }
-    if (pending_et_run) {
-      const std::int8_t et_type = static_cast<std::int8_t>(
-          pending_et_preceded_by_en ? U_EUROPEAN_NUMBER : U_OTHER_NEUTRAL);
-      const std::int8_t visible_et_type =
-          pending_et_preceded_by_en && pending_et_preceded_by_l
-              ? static_cast<std::int8_t>(U_LEFT_TO_RIGHT)
-              : et_type;
-      for (const std::size_t index : pending_et_indices)
-        set_window_type(result, index, visible_et_type);
-    }
-
-    result->status = BidiExplicitWindowStatus::ok;
+    result->paragraph_level = static_cast<std::uint8_t>(paragraph_level);
+    result->items.reserve(window_byte_length);
+    status = scan_window_from_state(
+        paragraph_utf8, 0, window_byte_offset,
+        window_byte_offset + window_byte_length, false,
+        initial_bidi_weak_state(result->paragraph_level), nullptr, result);
+    result->status = status;
+    return status;
+  } catch (...) {
+    result->items.clear();
+    result->status = BidiExplicitWindowStatus::resource_limit;
     return result->status;
+  }
+}
+
+BidiExplicitWindowStatus build_bidi_weak_index(
+    std::string_view paragraph_utf8, std::uint32_t paragraph_direction,
+    BidiWeakIndex *result) noexcept {
+  if (result == nullptr) return BidiExplicitWindowStatus::invalid_request;
+  *result = BidiWeakIndex{};
+  try {
+    auto status = build_weak_index(paragraph_utf8, paragraph_direction, result);
+    if (status == BidiExplicitWindowStatus::ok) return status;
+    result->status = status;
+    return status;
+  } catch (...) {
+    result->status = BidiExplicitWindowStatus::resource_limit;
+    return result->status;
+  }
+}
+
+BidiExplicitWindowStatus resolve_bidi_weak_types_window(
+    const BidiWeakIndex& index, std::string_view paragraph_utf8,
+    std::size_t window_byte_offset, std::size_t window_byte_length,
+    BidiExplicitWindow *result) noexcept {
+  if (result == nullptr) return BidiExplicitWindowStatus::invalid_request;
+  *result = BidiExplicitWindow{};
+  if (index.status != BidiExplicitWindowStatus::ok ||
+      index.borrowed_source != paragraph_utf8.data() ||
+      index.source_byte_length != paragraph_utf8.size() ||
+      index.checkpoint_stride_bytes != kBidiWeakCheckpointStrideBytes ||
+      index.checkpoints.empty() ||
+      !valid_window_request(paragraph_utf8, window_byte_offset,
+                            window_byte_length)) {
+    result->status = BidiExplicitWindowStatus::invalid_request;
+    return result->status;
+  }
+
+  try {
+    const auto checkpoint_after = std::upper_bound(
+        index.checkpoints.begin(), index.checkpoints.end(), window_byte_offset,
+        [](std::size_t offset, const BidiWeakCheckpoint& checkpoint) {
+          return offset < checkpoint.source_byte_offset;
+        });
+    if (checkpoint_after == index.checkpoints.begin()) {
+      result->status = BidiExplicitWindowStatus::invalid_request;
+      return result->status;
+    }
+    const auto& checkpoint = *(checkpoint_after - 1);
+    result->paragraph_level = index.paragraph_level;
+    result->items.reserve(window_byte_length);
+    const auto status = scan_window_from_state(
+        paragraph_utf8, checkpoint.source_byte_offset, window_byte_offset,
+        window_byte_offset + window_byte_length, true, checkpoint.state,
+        &index.long_terminator_runs, result);
+    result->status = status;
+    return status;
   } catch (...) {
     result->items.clear();
     result->status = BidiExplicitWindowStatus::resource_limit;
