@@ -268,6 +268,27 @@ struct BidiN0SourceBuilder::Impl final {
     open_stack_size = matching;
   }
 
+  void consume_strong_run(std::uint32_t source_byte_start,
+                          std::uint32_t source_byte_end,
+                          std::int8_t resolved_type,
+                          std::uint32_t codepoint_count) {
+    if (disabled || source_byte_start >= source_byte_end ||
+        codepoint_count == 0)
+      return;
+
+    const auto direction = strong_mask(resolved_type);
+    add_strong_range(source_byte_start, source_byte_end, resolved_type);
+    if (direction == kLeftMask)
+      prefix_left += codepoint_count;
+    else if (direction == kRightMask)
+      prefix_right += codepoint_count;
+    if (direction != 0) {
+      raw_previous_strong_offset = source_byte_end - 1;
+      raw_previous_strong_type = mask_type(direction);
+      has_raw_previous_strong = true;
+    }
+  }
+
   void finish_pending(detail::BidiN0WeakStateSnapshot state_before,
                       const detail::BidiWeakStepResult &step) {
     if (disabled)
@@ -408,6 +429,13 @@ void BidiN0SourceBuilder::consume(std::uint32_t codepoint,
                                   const detail::BidiWeakStepResult &step) {
   impl_->consume(codepoint, source_byte_start, state_before, pending_et_after,
                  step);
+}
+
+void BidiN0SourceBuilder::consume_strong_run(
+    std::uint32_t source_byte_start, std::uint32_t source_byte_end,
+    std::int8_t resolved_type, std::uint32_t codepoint_count) {
+  impl_->consume_strong_run(source_byte_start, source_byte_end, resolved_type,
+                            codepoint_count);
 }
 
 void BidiN0SourceBuilder::finish_pending(

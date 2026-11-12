@@ -32,6 +32,10 @@ public:
                detail::BidiN0WeakStateSnapshot state_before,
                bool pending_et_after,
                const detail::BidiWeakStepResult &step);
+  void consume_strong_run(std::uint32_t source_byte_start,
+                          std::uint32_t source_byte_end,
+                          std::int8_t resolved_type,
+                          std::uint32_t codepoint_count);
   void finish_pending(detail::BidiN0WeakStateSnapshot state_before,
                       const detail::BidiWeakStepResult &step);
   void finish(BidiWeakIndex *index);

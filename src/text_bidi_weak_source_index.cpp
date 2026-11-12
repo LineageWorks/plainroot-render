@@ -175,6 +175,33 @@ struct BidiWeakSourceIndexBuilder::Impl final {
     *collected = current;
   }
 
+  void checkpoint_before(std::uint32_t source_offset) {
+    while (source_offset >= next_checkpoint_offset) {
+      next.checkpoints.push_back({source_offset, state});
+      if (next_checkpoint_offset >
+          std::numeric_limits<std::uint32_t>::max() -
+              kBidiWeakCheckpointStrideBytes)
+        next_checkpoint_offset = std::numeric_limits<std::uint32_t>::max();
+      else
+        next_checkpoint_offset += kBidiWeakCheckpointStrideBytes;
+    }
+  }
+
+  bool can_batch_strong_direction(UCharDirection type) const {
+    if (type != U_LEFT_TO_RIGHT && type != U_RIGHT_TO_LEFT &&
+        type != U_RIGHT_TO_LEFT_ARABIC)
+      return false;
+    const auto &explicit_state = state.explicit_state;
+    return explicit_state.stack_size == 1 &&
+           explicit_state.overflow_isolate_count == 0 &&
+           explicit_state.overflow_embedding_count == 0 &&
+           explicit_state.valid_isolate_count == 0 &&
+           explicit_state.stack[0].override ==
+               BidiExplicitOverride::neutral &&
+           !explicit_state.stack[0].isolate && !state.pending_separator &&
+           !state.pending_et_run && !state.pending_neutral_run;
+  }
+
   BidiExplicitWindowStatus advance_direction(std::uint32_t *processed) {
     while (*processed < source_budget && !direction_complete) {
       std::uint32_t byte_start = 0;
@@ -266,22 +293,23 @@ struct BidiWeakSourceIndexBuilder::Impl final {
 
   BidiExplicitWindowStatus advance_index(std::uint32_t *processed) {
     while (*processed < source_budget && offset < source.byte_length) {
-      if (offset >= next_checkpoint_offset) {
-        next.checkpoints.push_back({offset, state});
-        if (next_checkpoint_offset >
-            std::numeric_limits<std::uint32_t>::max() -
-                kBidiWeakCheckpointStrideBytes)
-          next_checkpoint_offset = std::numeric_limits<std::uint32_t>::max();
-        else
-          next_checkpoint_offset += kBidiWeakCheckpointStrideBytes;
-      }
+      checkpoint_before(offset);
 
       std::uint32_t source_start = 0;
       std::uint32_t source_end = 0;
       std::uint32_t codepoint = 0;
       bool has_value = false;
-      status = index_scanner->next(&source_start, &source_end, &codepoint,
-                                   &has_value);
+      if (has_pending_index_codepoint) {
+        source_start = pending_index_source_start;
+        source_end = pending_index_source_end;
+        codepoint = pending_index_codepoint;
+        has_value = true;
+        has_pending_index_codepoint = false;
+        status = BidiExplicitWindowStatus::ok;
+      } else {
+        status = index_scanner->next(&source_start, &source_end, &codepoint,
+                                     &has_value);
+      }
       collect_scanner_reads(index_scanner, &index_reads_collected);
       if (status != BidiExplicitWindowStatus::ok)
         return status;
@@ -338,6 +366,53 @@ struct BidiWeakSourceIndexBuilder::Impl final {
           next.long_neutral_runs.push_back(
               {run_start, run_end, ignored.neutral_run_resolved_type});
       }
+
+      const auto original_type =
+          static_cast<UCharDirection>(ignored.explicit_result.original_type);
+      if (!can_batch_strong_direction(original_type))
+        continue;
+
+      const std::uint32_t run_start = source_end;
+      std::uint32_t run_end = run_start;
+      std::uint32_t run_codepoint_count = 0;
+      while (*processed < source_budget) {
+        std::uint32_t next_start = 0;
+        std::uint32_t next_end = 0;
+        std::uint32_t next_codepoint = 0;
+        bool next_has_value = false;
+        status = index_scanner->next(&next_start, &next_end, &next_codepoint,
+                                     &next_has_value);
+        collect_scanner_reads(index_scanner, &index_reads_collected);
+        if (status != BidiExplicitWindowStatus::ok)
+          break;
+        if (!next_has_value)
+          break;
+        if (direction_cache.classify(next_codepoint) != original_type) {
+          pending_index_source_start = next_start;
+          pending_index_source_end = next_end;
+          pending_index_codepoint = next_codepoint;
+          has_pending_index_codepoint = true;
+          break;
+        }
+
+        checkpoint_before(next_start);
+        const std::uint32_t next_byte_count = next_end - next_start;
+        offset = next_end;
+        next.source_bytes_scanned += next_byte_count;
+        *processed += next_byte_count;
+        ++run_codepoint_count;
+        run_end = next_end;
+      }
+      if (run_codepoint_count != 0) {
+        const std::int8_t resolved_type =
+            original_type == U_RIGHT_TO_LEFT_ARABIC
+                ? static_cast<std::int8_t>(U_RIGHT_TO_LEFT)
+                : static_cast<std::int8_t>(original_type);
+        n0_builder->consume_strong_run(run_start, run_end, resolved_type,
+                                       run_codepoint_count);
+      }
+      if (status != BidiExplicitWindowStatus::ok)
+        return status;
     }
     update_retained_capacity();
     if (offset == source.byte_length)
@@ -395,9 +470,13 @@ struct BidiWeakSourceIndexBuilder::Impl final {
   std::uint32_t isolate_depth = 0;
   std::uint32_t offset = 0;
   std::uint32_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
+  std::uint32_t pending_index_source_start = 0;
+  std::uint32_t pending_index_source_end = 0;
+  std::uint32_t pending_index_codepoint = 0;
   std::uint64_t direction_reads_collected = 0;
   std::uint64_t index_reads_collected = 0;
   bool direction_complete = false;
+  bool has_pending_index_codepoint = false;
   bool complete = false;
 };
 

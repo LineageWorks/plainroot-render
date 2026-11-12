@@ -92,6 +92,38 @@ get_window_metrics(const plainroot_render_text_bidi_source_window_v1 *window) {
   return metrics;
 }
 
+static void check_generated_ascii_window(
+    plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    const test_source *source, uint32_t byte_offset,
+    const char *description) {
+  plainroot_render_text_bidi_source_window_v1 *window =
+      plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+          analysis, source->identity, source->revision, byte_offset, 32);
+  check(window != NULL, description);
+  if (window == NULL)
+    return;
+
+  const plainroot_render_text_bidi_source_window_metrics_v1 metrics =
+      get_window_metrics(window);
+  check(metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+        "resolve a generated strong-run checkpoint window");
+  check(metrics.source_byte_offset == byte_offset && metrics.item_count == 32,
+        "strong-run checkpoint window retains byte coordinates");
+  for (size_t i = 0; i < metrics.item_count; ++i) {
+    plainroot_render_text_bidi_source_item_v1 item = {0};
+    item.struct_size = sizeof(item);
+    check(plainroot_render_text_bidi_source_window_get_item_v1(window, i,
+                                                               &item),
+          "read a generated strong-run checkpoint item");
+    check(item.codepoint == 'a' &&
+              item.original_class == PLAINROOT_RENDER_TEXT_BIDI_CLASS_L &&
+              item.explicit_level == 0 && item.resolved_level == 0 &&
+              item.source_byte_offset == (uint64_t)byte_offset + i,
+          "checkpoint restores state inside a batched LTR run");
+  }
+  plainroot_render_text_bidi_source_window_destroy_v1(window);
+}
+
 int main(void) {
   static const char text[] = "abc \xd8\xa7 123 ()";
   test_source storage = {text, sizeof(text) - 1, 3, 41, 7, 0, 0, 0};
@@ -364,16 +396,13 @@ int main(void) {
     check(incremental_metrics.source_bytes_scanned == generated.length + 1,
           "resumable auto-direction analysis matches complete scan accounting");
     if (incremental_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK) {
-      window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
-          analysis, generated.identity, generated.revision, 0, 32);
-      check(window != NULL, "resolve a window after incremental completion");
-      if (window != NULL) {
-        const plainroot_render_text_bidi_source_window_metrics_v1 complete =
-            get_window_metrics(window);
-        check(complete.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
-              "completed incremental analysis resolves its window");
-        plainroot_render_text_bidi_source_window_destroy_v1(window);
-      }
+      check_generated_ascii_window(analysis, &generated, 0,
+                                   "resolve the initial generated window");
+      check_generated_ascii_window(analysis, &generated, 64 * 1024,
+                                   "resolve a window at an internal checkpoint");
+      check_generated_ascii_window(analysis, &generated,
+                                   (uint32_t)generated.length - 32,
+                                   "resolve a window near the run end");
     }
     plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
   }
