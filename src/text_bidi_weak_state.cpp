@@ -108,13 +108,16 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
     if (original_type == U_RIGHT_TO_LEFT_ARABIC)
       resolved_type = static_cast<std::int8_t>(U_RIGHT_TO_LEFT);
     result->weak_input_type = resolved_type;
-    accept_w7_type(source_byte_offset, source_byte_end, resolved_type,
-                   result->explicit_result.level,
-                   state->previous_w7_strong == U_LEFT_TO_RIGHT, state,
-                   result);
+    const BidiWeakTypePatch patch{source_byte_offset, source_byte_end,
+                                  resolved_type};
+    result->weak_patches[0] = patch;
+    result->weak_patch_count = 1;
+    result->patches[0] = patch;
+    result->patch_count = 1;
     state->previous_resolved_type = resolved_type;
     state->previous_w4_input_type = resolved_type;
     state->previous_w7_strong = resolved_type;
+    state->previous_n_strong_type = resolved_type;
     return BidiExplicitWindowStatus::ok;
   }
 
