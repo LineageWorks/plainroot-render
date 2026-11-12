@@ -165,13 +165,15 @@ struct BidiN0SourceBuilder::Impl final {
                       std::uint32_t codepoint_count) {
     if (codepoint_count == 0)
       return;
-    add_strong_range(patch.source_byte_start, patch.source_byte_end,
-                     patch.type);
     const auto direction = strong_mask(patch.type);
-    if (direction == kLeftMask)
-      prefix_left += codepoint_count;
-    else if (direction == kRightMask)
-      prefix_right += codepoint_count;
+    if (strong_range_tracking_enabled) {
+      add_strong_range(patch.source_byte_start, patch.source_byte_end,
+                       patch.type);
+      if (direction == kLeftMask)
+        prefix_left += codepoint_count;
+      else if (direction == kRightMask)
+        prefix_right += codepoint_count;
+    }
     if (direction != 0) {
       raw_previous_strong_offset = patch.source_byte_end - 1;
       raw_previous_strong_type = mask_type(direction);
@@ -223,6 +225,12 @@ struct BidiN0SourceBuilder::Impl final {
     const auto bracket_type =
         paired_bracket_type(static_cast<UChar32>(codepoint));
     if (bracket_type == U_BPT_OPEN) {
+      /* The per-block strong-direction index is only used to resolve matched
+       * bracket pairs. Before the first opener, keep just the preceding strong
+       * type needed by N0's fallback rule. Prefix counts start at the first
+       * opener because only directions between an opener and its matching
+       * closer contribute to the enclosed-direction check. */
+      strong_range_tracking_enabled = true;
       if (open_stack_size == open_stack.size()) {
         disable(BidiWeakN0IndexStatus::bracket_stack_limit_reached);
         return;
@@ -277,11 +285,13 @@ struct BidiN0SourceBuilder::Impl final {
       return;
 
     const auto direction = strong_mask(resolved_type);
-    add_strong_range(source_byte_start, source_byte_end, resolved_type);
-    if (direction == kLeftMask)
-      prefix_left += codepoint_count;
-    else if (direction == kRightMask)
-      prefix_right += codepoint_count;
+    if (strong_range_tracking_enabled) {
+      add_strong_range(source_byte_start, source_byte_end, resolved_type);
+      if (direction == kLeftMask)
+        prefix_left += codepoint_count;
+      else if (direction == kRightMask)
+        prefix_right += codepoint_count;
+    }
     if (direction != 0) {
       raw_previous_strong_offset = source_byte_end - 1;
       raw_previous_strong_type = mask_type(direction);
@@ -407,6 +417,7 @@ struct BidiN0SourceBuilder::Impl final {
   std::uint32_t raw_previous_strong_offset = 0;
   std::int8_t raw_previous_strong_type = 0;
   std::uint32_t pending_et_codepoint_count = 0;
+  bool strong_range_tracking_enabled = false;
   bool has_raw_previous_strong = false;
   bool disabled = false;
   BidiWeakN0IndexStatus status = BidiWeakN0IndexStatus::complete;
