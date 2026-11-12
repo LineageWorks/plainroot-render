@@ -537,6 +537,28 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
              item_end))
       return nullptr;
 
+    const auto has_opposite_direction_neighbor = [&](bool before) {
+      if (!resolve_bidi_from_complete_context)
+        return false;
+      if (before) {
+        return item_first_codepoint > 0 &&
+               FRIBIDI_LEVEL_IS_RTL(
+                   paragraph_levels[item_first_codepoint - 1]) !=
+                   FRIBIDI_LEVEL_IS_RTL(
+                       paragraph_levels[item_first_codepoint]);
+      }
+      return item_end_codepoint > 0 &&
+             item_end_codepoint < paragraph_codepoints.size() &&
+             FRIBIDI_LEVEL_IS_RTL(
+                 paragraph_levels[item_end_codepoint - 1]) !=
+                 FRIBIDI_LEVEL_IS_RTL(
+                     paragraph_levels[item_end_codepoint]);
+    };
+    const bool has_preceding_opposite_direction =
+        has_opposite_direction_neighbor(true);
+    const bool has_following_opposite_direction =
+        has_opposite_direction_neighbor(false);
+
     std::vector<Codepoint> codepoints;
     codepoints.reserve(item_end_codepoint - item_first_codepoint);
     for (size_t index = item_first_codepoint; index < item_end_codepoint;
@@ -612,15 +634,26 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
       auto run_options = *options;
       run_options.direction = PLAINROOT_RENDER_TEXT_LTR;
       run_options.script_tag = runs.front().script_tag;
-      return create_shaped_layout(context->fonts[runs.front().font_index],
-                                  &run_options, shaping_context_utf8,
-                                  shaping_context_utf8_length,
-                                  shaping_context_item_offset);
+      auto *layout = create_shaped_layout(
+          context->fonts[runs.front().font_index], &run_options,
+          shaping_context_utf8, shaping_context_utf8_length,
+          shaping_context_item_offset);
+      if (layout != nullptr) {
+        layout->has_preceding_bidi_boundary =
+            has_preceding_opposite_direction;
+        layout->has_following_bidi_boundary =
+            has_following_opposite_direction;
+      }
+      return layout;
     }
 
     auto layout = std::make_unique<plainroot_render_text_layout>();
     layout->font = context->fonts.front();
     layout->fonts = context->fonts;
+    layout->has_preceding_bidi_boundary =
+        has_preceding_opposite_direction;
+    layout->has_following_bidi_boundary =
+        has_following_opposite_direction;
     layout->text.assign(options->utf8, options->utf8_length);
     layout->metrics.struct_size = sizeof(layout->metrics);
     layout->metrics.font_size = options->font_size;

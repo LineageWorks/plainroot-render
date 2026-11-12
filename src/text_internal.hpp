@@ -59,6 +59,10 @@ struct plainroot_render_text_layout {
   std::vector<plainroot_render_text_glyph_v1> glyphs;
   std::vector<size_t> glyph_font_indices;
   std::vector<uint32_t> glyph_directions;
+  /* Preserve the alternate affinity where a clipped item meets an opposite-
+   * direction neighbor in its complete paragraph context. */
+  bool has_preceding_bidi_boundary = false;
+  bool has_following_bidi_boundary = false;
   plainroot_render_text_metrics_v1 metrics{};
   mutable std::once_flag caret_map_once;
   mutable bool caret_map_ready = false;

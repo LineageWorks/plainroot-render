@@ -396,6 +396,62 @@ bool build_caret_map(const plainroot_render_text_layout *layout,
   } catch (...) {
     return false;
   }
+
+  /* A clipped layout has only the caret stop contributed by the visible
+   * grapheme at each edge. Paragraph context proves that an adjacent grapheme
+   * exists offscreen, so expose its opposite affinity at the same local edge
+   * position. The editor can then carry the document boundary affinity when
+   * it replaces one bounded window with the next. */
+  try {
+    if (!layout->text.empty()) {
+      const auto append_edge_affinity = [&](std::uint32_t offset,
+                                            std::uint32_t existing_affinity,
+                                            std::uint32_t added_affinity) {
+        const auto edge = std::find_if(
+            unique_stops.begin(), unique_stops.end(),
+            [=](const CaretStop &stop) {
+              return stop.utf8_offset == offset &&
+                     stop.affinity == existing_affinity;
+            });
+        if (edge == unique_stops.end())
+          return false;
+        const float edge_x = edge->x;
+        const auto duplicate = std::find_if(
+            unique_stops.begin(), unique_stops.end(),
+            [=](const CaretStop &stop) {
+              return stop.utf8_offset == offset &&
+                     stop.affinity == added_affinity &&
+                     std::abs(stop.x - edge_x) <=
+                         caret_position_tolerance(stop.x, edge_x);
+            });
+        if (duplicate != unique_stops.end())
+          return false;
+        unique_stops.push_back({offset, added_affinity, edge_x});
+        return true;
+      };
+      bool added_affinity = false;
+      if (layout->has_preceding_bidi_boundary)
+        added_affinity |= append_edge_affinity(
+            0, PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING,
+            PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING);
+      if (layout->has_following_bidi_boundary)
+        added_affinity |= append_edge_affinity(
+            static_cast<std::uint32_t>(layout->text.size()),
+            PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING,
+            PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING);
+      if (added_affinity)
+        std::stable_sort(unique_stops.begin(), unique_stops.end(),
+                         [](const CaretStop &left, const CaretStop &right) {
+                           if (left.x != right.x)
+                             return left.x < right.x;
+                           if (left.utf8_offset != right.utf8_offset)
+                             return left.utf8_offset < right.utf8_offset;
+                           return left.affinity < right.affinity;
+                         });
+    }
+  } catch (...) {
+    return false;
+  }
   *stops = std::move(unique_stops);
   return !stops->empty();
 }

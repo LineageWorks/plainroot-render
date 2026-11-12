@@ -131,6 +131,82 @@ Layout create_complete_context_reference(
   return Layout(plainroot_render_text_layout_create_v7(context, &options));
 }
 
+bool get_caret_x(const plainroot_render_text_layout *layout,
+                 std::uint32_t byte_offset, std::uint32_t affinity,
+                 float *x) {
+  if (layout == nullptr || x == nullptr) return false;
+  const auto count = plainroot_render_text_layout_caret_stop_count_v1(layout);
+  for (std::size_t index = 0; index < count; ++index) {
+    plainroot_render_text_caret_stop_v1 stop{};
+    stop.struct_size = sizeof(stop);
+    if (!plainroot_render_text_layout_caret_stop_v1(layout, index, &stop))
+      return false;
+    if (stop.utf8_offset == byte_offset && stop.affinity == affinity) {
+      *x = stop.x;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool check_clipped_bidi_caret_affinities(
+    plainroot_render_text_context *context) {
+  const int failures_before = failures;
+  const auto check_boundary = [&](const std::string &paragraph,
+                                  std::size_t item_offset,
+                                  std::string_view item,
+                                  std::uint32_t full_offset,
+                                  std::uint32_t local_offset,
+                                  const char *edge_name) {
+    plainroot_render_text_layout_options_v2 options{};
+    options.struct_size = sizeof(options);
+    options.base.struct_size = sizeof(options.base);
+    options.base.utf8 = paragraph.data();
+    options.base.utf8_length = static_cast<std::uint32_t>(paragraph.size());
+    options.base.font_size = 18.0F;
+    options.base.direction = PLAINROOT_RENDER_TEXT_LTR;
+    options.base.language = "he";
+    options.font_weight = 400.0F;
+    Layout full(plainroot_render_text_layout_create_v2(context, &options));
+    Layout bounded = create_complete_context_reference(
+        context, paragraph, item, item_offset, "he",
+        PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR);
+    float leading_x = 0.0F;
+    float trailing_x = 0.0F;
+    const bool full_has_distinct_affinities =
+        get_caret_x(full.get(), full_offset,
+                    PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING,
+                    &leading_x) &&
+        get_caret_x(full.get(), full_offset,
+                    PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING,
+                    &trailing_x) &&
+        std::abs(leading_x - trailing_x) >= 0.001F;
+    check(full_has_distinct_affinities,
+          edge_name);
+
+    float bounded_leading_x = 0.0F;
+    float bounded_trailing_x = 0.0F;
+    check(get_caret_x(bounded.get(), local_offset,
+                      PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING,
+                      &bounded_leading_x) &&
+              get_caret_x(bounded.get(), local_offset,
+                          PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING,
+                          &bounded_trailing_x),
+          edge_name);
+  };
+
+  const std::string hebrew_alef = "\xd7\x90";
+  const std::string before_paragraph = hebrew_alef + "abc";
+  check_boundary(before_paragraph, hebrew_alef.size(), "abc",
+                 static_cast<std::uint32_t>(hebrew_alef.size()), 0,
+                 "clipped left edge keeps both caret affinities at a bidi boundary");
+
+  const std::string after_paragraph = "abc" + hebrew_alef;
+  check_boundary(after_paragraph, 0, "abc", 3, 3,
+                 "clipped right edge keeps both caret affinities at a bidi boundary");
+  return failures == failures_before;
+}
+
 bool layouts_match(plainroot_render_text_layout *left,
                   plainroot_render_text_layout *right) {
   if (left == nullptr || right == nullptr) return false;
@@ -256,6 +332,7 @@ int main() {
   Context context = create_context(font);
   check(context != nullptr, "creates a renderer context");
   if (!context) return 1;
+  (void)check_clipped_bidi_caret_affinities(context.get());
 
   constexpr std::size_t ltr_prefix_bytes = 80 * 1024;
   constexpr std::size_t digit_run_bytes = 180 * 1024;
