@@ -11,6 +11,14 @@ bool is_isolate_type(UCharDirection type) {
          type == U_FIRST_STRONG_ISOLATE || type == U_POP_DIRECTIONAL_ISOLATE;
 }
 
+bool has_plain_explicit_state(const BidiExplicitState &state) {
+  return state.stack_size == 1 && state.overflow_isolate_count == 0 &&
+         state.overflow_embedding_count == 0 &&
+         state.valid_isolate_count == 0 &&
+         state.stack[0].override == BidiExplicitOverride::neutral &&
+         !state.stack[0].isolate;
+}
+
 std::int8_t resolve_weak_separator(std::int8_t separator,
                                    std::int8_t previous,
                                    std::int8_t next) {
@@ -84,14 +92,10 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
   const bool plain_strong_type =
       original_type == U_LEFT_TO_RIGHT || original_type == U_RIGHT_TO_LEFT ||
       original_type == U_RIGHT_TO_LEFT_ARABIC;
-  if (plain_strong_type && state->explicit_state.stack_size == 1 &&
-      state->explicit_state.overflow_isolate_count == 0 &&
-      state->explicit_state.overflow_embedding_count == 0 &&
-      state->explicit_state.valid_isolate_count == 0 &&
-      state->explicit_state.stack[0].override ==
-          BidiExplicitOverride::neutral &&
-      !state->explicit_state.stack[0].isolate && !state->pending_separator &&
-      !state->pending_et_run && !state->pending_neutral_run) {
+  if (plain_strong_type &&
+      has_plain_explicit_state(state->explicit_state) &&
+      !state->pending_separator && !state->pending_et_run &&
+      !state->pending_neutral_run) {
     /* In an unmodified paragraph state, these strong classes need no X rules
      * or deferred W/N resolution. Apply their stable state transition directly
      * and retain the same per-codepoint weak and resolved patches. */
@@ -118,6 +122,34 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
     state->previous_w4_input_type = resolved_type;
     state->previous_w7_strong = resolved_type;
     state->previous_n_strong_type = resolved_type;
+    return BidiExplicitWindowStatus::ok;
+  }
+
+  if (original_type == U_WHITE_SPACE_NEUTRAL &&
+      has_plain_explicit_state(state->explicit_state) &&
+      !state->pending_separator && !state->pending_et_run &&
+      !state->pending_neutral_resolution_known) {
+    /* A plain WS character only extends a deferred neutral sequence. Avoid
+     * running the explicit and weak-rule machinery for the common whitespace
+     * case while preserving the sequence checkpoint fields. */
+    const auto type = static_cast<std::int8_t>(original_type);
+    const auto level = state->explicit_state.stack[0].level;
+    result->explicit_result.original_type = type;
+    result->explicit_result.effective_type = type;
+    result->explicit_result.level = level;
+    result->explicit_result.removed_from_implicit = false;
+    result->weak_input_type = type;
+
+    state->previous_w1 = type;
+    state->previous_resolved_type = type;
+    state->previous_w4_input_type = type;
+    if (!state->pending_neutral_run) {
+      state->pending_neutral_run = true;
+      state->pending_neutral_start_byte_offset = source_byte_offset;
+      state->pending_neutral_level = level;
+      state->pending_neutral_previous_strong = state->previous_n_strong_type;
+    }
+    state->pending_neutral_byte_end = source_byte_end;
     return BidiExplicitWindowStatus::ok;
   }
 

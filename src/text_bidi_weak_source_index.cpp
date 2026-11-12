@@ -306,8 +306,13 @@ struct BidiWeakSourceIndexBuilder::Impl final {
           &ignored);
       if (status != BidiExplicitWindowStatus::ok)
         return status;
-      n0_builder->consume(codepoint, source_start, source_end, state_before,
-                          state.pending_et_run, ignored);
+      const bool n0_ignores_whitespace =
+          ignored.explicit_result.original_type == U_WHITE_SPACE_NEUTRAL &&
+          ignored.weak_patch_count == 0 && ignored.patch_count == 0 &&
+          !state_before.pending_et_run && !state.pending_et_run;
+      if (!n0_ignores_whitespace)
+        n0_builder->consume(codepoint, source_start, source_end, state_before,
+                            state.pending_et_run, ignored);
       if (had_pending_et && !state.pending_et_run) {
         const auto resolved_type =
             pending_et_resolution_known
