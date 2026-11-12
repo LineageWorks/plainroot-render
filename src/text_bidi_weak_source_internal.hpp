@@ -3,6 +3,8 @@
 
 #include "text_bidi_weak_window.hpp"
 
+#include <memory>
+
 namespace plainroot::render::prototype::source_impl {
 
 using detail::BidiParagraphSource;
@@ -26,6 +28,30 @@ BidiExplicitWindowStatus scan_window_from_state(
 BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
                                             std::uint32_t direction,
                                             BidiWeakIndex *result);
+
+class BidiWeakSourceIndexBuilder final {
+public:
+  BidiWeakSourceIndexBuilder(const BidiParagraphSource &source,
+                             std::uint32_t direction,
+                             BidiWeakIndex *result);
+  ~BidiWeakSourceIndexBuilder();
+
+  BidiWeakSourceIndexBuilder(const BidiWeakSourceIndexBuilder &) = delete;
+  BidiWeakSourceIndexBuilder &
+  operator=(const BidiWeakSourceIndexBuilder &) = delete;
+
+  BidiExplicitWindowStatus advance(std::uint32_t max_source_bytes,
+                                   bool *complete);
+  BidiExplicitWindowStatus status() const noexcept;
+  std::uint64_t source_bytes_scanned() const noexcept;
+  std::uint64_t source_bytes_read() const noexcept;
+  std::size_t retained_capacity_bytes() const noexcept;
+  std::uint32_t paragraph_level() const noexcept;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 } // namespace plainroot::render::prototype::source_impl
 

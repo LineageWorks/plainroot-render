@@ -30,6 +30,7 @@ typedef enum plainroot_render_text_bidi_source_status_v1 {
   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_STALE = 11,
   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_SIZE = 12,
   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_TOO_LARGE = 13,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS = 14,
 } plainroot_render_text_bidi_source_status_v1;
 
 typedef enum plainroot_render_text_bidi_source_read_status_v1 {
@@ -176,8 +177,10 @@ typedef struct plainroot_render_text_bidi_source_layout_options_v1 {
   (16u * 1024u * 1024u)
 
 /* This API is an opt-in prototype. identity and revision must be nonzero.
- * Analysis creation runs synchronously; call it and resolve windows from a
- * worker when the source may be large. Supported paragraphs use the streaming
+ * The create entry point runs synchronously; call it and resolve windows from
+ * a worker when the source may be large. The incremental create/advance pair
+ * processes bounded source-byte batches and can retain progress across source
+ * read cancellation. Supported paragraphs use the streaming
  * sparse index. If that path encounters isolates, changed embedding levels, or
  * incomplete paired-bracket metadata, paragraphs up to 256 KiB use a bounded
  * full-paragraph fallback through the renderer's existing bidi resolver.
@@ -195,6 +198,19 @@ typedef struct plainroot_render_text_bidi_source_layout_options_v1 {
 PLAINROOT_RENDER_API plainroot_render_text_bidi_source_analysis_v1 *
 plainroot_render_text_bidi_source_analysis_create_v1(
     const plainroot_render_text_bidi_source_options_v1 *options);
+/* Create a resumable analysis without scanning the source. Call advance with a
+ * nonzero byte budget until metrics report OK or a terminal status. If advance
+ * returns CANCELLED, metrics remain IN_PROGRESS and a later advance may resume
+ * after the source callback's cancellation condition is cleared. Each advance
+ * scans no more than its byte budget plus one UTF-8 code point, though source
+ * reads are buffered in bounded 64 KiB chunks. */
+PLAINROOT_RENDER_API plainroot_render_text_bidi_source_analysis_v1 *
+plainroot_render_text_bidi_source_analysis_create_incremental_v1(
+    const plainroot_render_text_bidi_source_options_v1 *options);
+PLAINROOT_RENDER_API uint32_t
+plainroot_render_text_bidi_source_analysis_advance_v1(
+    plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    uint32_t max_source_bytes);
 PLAINROOT_RENDER_API void plainroot_render_text_bidi_source_analysis_destroy_v1(
     plainroot_render_text_bidi_source_analysis_v1 *analysis);
 PLAINROOT_RENDER_API int

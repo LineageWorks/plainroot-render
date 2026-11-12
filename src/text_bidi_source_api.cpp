@@ -3,6 +3,7 @@
 #include "text_bidi_source.hpp"
 #include "text_bidi_source_full_fallback.hpp"
 #include "text_bidi_source_order.hpp"
+#include "text_bidi_weak_source_internal.hpp"
 #include "text_bidi_weak_window.hpp"
 
 #include <algorithm>
@@ -17,8 +18,13 @@
 
 struct plainroot_render_text_bidi_source_analysis_v1 {
   plainroot_render_text_bidi_source_v1 source{};
+  std::uint32_t paragraph_direction =
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO;
   plainroot::render::prototype::detail::BidiParagraphSource paragraph{};
   plainroot::render::prototype::BidiWeakIndex index{};
+  std::unique_ptr<plainroot::render::prototype::source_impl::
+                      BidiWeakSourceIndexBuilder>
+      incremental_builder;
   std::unique_ptr<
       plainroot::render::prototype::detail::BidiFullFallbackSourceAnalysis>
       full_fallback;
@@ -253,6 +259,114 @@ plainroot_render_text_bidi_source_analysis_create_v1(
   }
 }
 
+plainroot_render_text_bidi_source_analysis_v1 *
+plainroot_render_text_bidi_source_analysis_create_incremental_v1(
+    const plainroot_render_text_bidi_source_options_v1 *options) {
+  try {
+    auto analysis =
+        std::make_unique<plainroot_render_text_bidi_source_analysis_v1>();
+    if (options == nullptr || options->struct_size != sizeof(*options) ||
+        options->source.struct_size != sizeof(options->source) ||
+        options->reserved != 0 || options->source.read_at == nullptr ||
+        options->source.identity == 0 || options->source.revision == 0 ||
+        options->source.byte_length == 0) {
+      return analysis.release();
+    }
+    if (options->source.byte_length > static_cast<std::uint64_t>(INT32_MAX)) {
+      analysis->status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_SIZE;
+      return analysis.release();
+    }
+    if (!plainroot::render::prototype::source_impl::
+            valid_paragraph_direction(options->paragraph_direction)) {
+      analysis->status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST;
+      return analysis.release();
+    }
+
+    analysis->source = options->source;
+    analysis->paragraph_direction = options->paragraph_direction;
+    analysis->paragraph = {
+        analysis.get(), read_bridge,
+        static_cast<std::uint32_t>(options->source.byte_length),
+        options->source.identity, options->source.revision};
+    analysis->incremental_builder =
+        std::make_unique<plainroot::render::prototype::source_impl::
+                             BidiWeakSourceIndexBuilder>(
+            analysis->paragraph, options->paragraph_direction,
+            &analysis->index);
+    analysis->status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS;
+    return analysis.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+uint32_t plainroot_render_text_bidi_source_analysis_advance_v1(
+    plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    uint32_t max_source_bytes) {
+  if (analysis == nullptr || max_source_bytes == 0)
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST;
+  if (analysis->status != PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS ||
+      analysis->incremental_builder == nullptr)
+    return analysis->status;
+
+  try {
+    bool complete = false;
+    const auto index_status = analysis->incremental_builder->advance(
+        max_source_bytes, &complete);
+    if (index_status == BidiExplicitWindowStatus::cancelled)
+      return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED;
+    if (index_status != BidiExplicitWindowStatus::ok) {
+      analysis->status = map_status(index_status);
+      analysis->incremental_builder.reset();
+      return analysis->status;
+    }
+    if (!complete)
+      return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS;
+
+    analysis->incremental_builder.reset();
+    const bool incomplete_n0 =
+        analysis->index.n0_index_status != BidiWeakN0IndexStatus::complete;
+    const bool needs_full_fallback =
+        analysis->index.status == BidiExplicitWindowStatus::unsupported_fsi ||
+        analysis->index.status ==
+            BidiExplicitWindowStatus::unsupported_isolates ||
+        analysis->index.status ==
+            BidiExplicitWindowStatus::unsupported_embedding_levels ||
+        incomplete_n0;
+    if (needs_full_fallback) {
+      analysis->fallback_attempted = true;
+      analysis->fallback_prior_source_bytes_scanned =
+          analysis->index.source_bytes_scanned;
+      analysis->fallback_prior_source_bytes_read =
+          analysis->index.source_bytes_read;
+      analysis->index = {};
+      auto full_fallback = std::make_unique<plainroot::render::prototype::
+                               detail::BidiFullFallbackSourceAnalysis>();
+      const auto full_status = full_fallback->build(
+          analysis->paragraph, analysis->paragraph_direction);
+      analysis->fallback_source_bytes_scanned =
+          full_fallback->source_bytes_scanned();
+      analysis->fallback_source_bytes_read =
+          full_fallback->source_bytes_read();
+      analysis->status = map_status(full_status);
+      if (full_status == BidiExplicitWindowStatus::ok) {
+        analysis->n0_status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE;
+        analysis->full_fallback = std::move(full_fallback);
+      }
+    } else {
+      analysis->status = map_status(analysis->index.status);
+    }
+    if (analysis->status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK &&
+        analysis->full_fallback == nullptr)
+      analysis->n0_status = map_n0_status(analysis->index.n0_index_status);
+    return analysis->status;
+  } catch (...) {
+    analysis->status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_RESOURCE_LIMIT;
+    analysis->incremental_builder.reset();
+    return analysis->status;
+  }
+}
+
 void plainroot_render_text_bidi_source_analysis_destroy_v1(
     plainroot_render_text_bidi_source_analysis_v1 *analysis) {
   delete analysis;
@@ -266,26 +380,41 @@ int plainroot_render_text_bidi_source_analysis_get_metrics_v1(
     return 0;
   metrics->status = analysis->status;
   metrics->n0_status = analysis->n0_status;
-  metrics->paragraph_level = analysis->full_fallback != nullptr
-                                 ? analysis->full_fallback->paragraph_level()
-                                 : analysis->index.paragraph_level;
+  if (analysis->incremental_builder != nullptr) {
+    metrics->paragraph_level =
+        analysis->incremental_builder->paragraph_level();
+  } else if (analysis->full_fallback != nullptr) {
+    metrics->paragraph_level = analysis->full_fallback->paragraph_level();
+  } else {
+    metrics->paragraph_level = analysis->index.paragraph_level;
+  }
   metrics->source_identity = analysis->source.identity;
   metrics->source_revision = analysis->source.revision;
   metrics->source_byte_length = analysis->source.byte_length;
-  metrics->source_bytes_scanned =
-      analysis->fallback_attempted
-          ? saturated_add(analysis->fallback_prior_source_bytes_scanned,
-                          analysis->fallback_source_bytes_scanned)
-          : analysis->index.source_bytes_scanned;
-  metrics->source_bytes_read =
-      analysis->fallback_attempted
-          ? saturated_add(analysis->fallback_prior_source_bytes_read,
-                          analysis->fallback_source_bytes_read)
-          : analysis->index.source_bytes_read;
-  metrics->retained_index_capacity_bytes =
-      analysis->full_fallback != nullptr
-          ? analysis->full_fallback->retained_capacity_bytes()
-          : analysis->index.retained_capacity_bytes;
+  if (analysis->incremental_builder != nullptr) {
+    metrics->source_bytes_scanned =
+        analysis->incremental_builder->source_bytes_scanned();
+    metrics->source_bytes_read =
+        analysis->incremental_builder->source_bytes_read();
+    metrics->retained_index_capacity_bytes =
+        analysis->incremental_builder->retained_capacity_bytes();
+  } else if (analysis->fallback_attempted) {
+    metrics->source_bytes_scanned = saturated_add(
+        analysis->fallback_prior_source_bytes_scanned,
+        analysis->fallback_source_bytes_scanned);
+    metrics->source_bytes_read = saturated_add(
+        analysis->fallback_prior_source_bytes_read,
+        analysis->fallback_source_bytes_read);
+    metrics->retained_index_capacity_bytes =
+        analysis->full_fallback != nullptr
+            ? analysis->full_fallback->retained_capacity_bytes()
+            : analysis->index.retained_capacity_bytes;
+  } else {
+    metrics->source_bytes_scanned = analysis->index.source_bytes_scanned;
+    metrics->source_bytes_read = analysis->index.source_bytes_read;
+    metrics->retained_index_capacity_bytes =
+        analysis->index.retained_capacity_bytes;
+  }
   return 1;
 }
 

@@ -17,6 +17,7 @@ typedef struct test_source {
 } test_source;
 
 static int failures;
+static int cancelled_read_calls;
 
 static void check(int condition, const char *message) {
   if (condition)
@@ -33,8 +34,10 @@ static uint32_t read_at(void *user_data, uint64_t identity, uint64_t revision,
   if (bytes_read == NULL || destination == NULL || source == NULL)
     return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR;
   *bytes_read = 0;
-  if (source->cancelled)
+  if (source->cancelled) {
+    ++cancelled_read_calls;
     return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CANCELLED;
+  }
   if (source->changed || identity != source->identity ||
       revision != source->revision)
     return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CHANGED;
@@ -312,6 +315,122 @@ int main(void) {
           "large-source analysis retains a sparse index, not paragraph bytes");
     plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
   }
+
+  options = make_options(&generated);
+  analysis =
+      plainroot_render_text_bidi_source_analysis_create_incremental_v1(
+          &options);
+  check(analysis != NULL, "create resumable source-backed analysis");
+  if (analysis != NULL) {
+    plainroot_render_text_bidi_source_metrics_v1 incremental_metrics =
+        get_metrics(analysis);
+    check(incremental_metrics.status ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS,
+          "incremental create returns before scanning source bytes");
+    check(incremental_metrics.source_bytes_scanned == 0,
+          "incremental create retains an empty initial progress state");
+
+    window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+        analysis, generated.identity, generated.revision, 0, 32);
+    check(window != NULL, "query an incomplete source analysis");
+    if (window != NULL) {
+      const plainroot_render_text_bidi_source_window_metrics_v1 pending =
+          get_window_metrics(window);
+      check(pending.status ==
+                PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS,
+            "window resolution reports that its analysis is incomplete");
+      plainroot_render_text_bidi_source_window_destroy_v1(window);
+    }
+
+    const uint32_t batch_bytes = 64 * 1024;
+    while (incremental_metrics.status ==
+           PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS) {
+      const uint64_t previous_scanned =
+          incremental_metrics.source_bytes_scanned;
+      const uint32_t step_status =
+          plainroot_render_text_bidi_source_analysis_advance_v1(
+              analysis, batch_bytes);
+      if (step_status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED) {
+        check(0, "uninterrupted incremental scan is not cancelled");
+        break;
+      }
+      incremental_metrics = get_metrics(analysis);
+      check(incremental_metrics.source_bytes_scanned - previous_scanned <=
+                (uint64_t)batch_bytes + 3,
+            "one incremental step scans only its byte budget and one codepoint");
+    }
+    check(incremental_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+          "bounded advances finish the source analysis");
+    check(incremental_metrics.source_bytes_scanned == generated.length + 1,
+          "resumable auto-direction analysis matches complete scan accounting");
+    if (incremental_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK) {
+      window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+          analysis, generated.identity, generated.revision, 0, 32);
+      check(window != NULL, "resolve a window after incremental completion");
+      if (window != NULL) {
+        const plainroot_render_text_bidi_source_window_metrics_v1 complete =
+            get_window_metrics(window);
+        check(complete.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+              "completed incremental analysis resolves its window");
+        plainroot_render_text_bidi_source_window_destroy_v1(window);
+      }
+    }
+    plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+
+  generated.cancelled = 0;
+  options = make_options(&generated);
+  options.paragraph_direction = PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR;
+  analysis =
+      plainroot_render_text_bidi_source_analysis_create_incremental_v1(
+          &options);
+  check(analysis != NULL, "create analysis for cancellation-resume test");
+  if (analysis != NULL) {
+    check(plainroot_render_text_bidi_source_analysis_advance_v1(
+              analysis, 64 * 1024) ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS,
+          "incremental scan makes bounded progress before cancellation");
+    const plainroot_render_text_bidi_source_metrics_v1 before_cancel =
+        get_metrics(analysis);
+    check(before_cancel.source_bytes_scanned > 0 &&
+              before_cancel.source_bytes_scanned < generated.length,
+          "partial source scan has measurable retained progress");
+    generated.cancelled = 1;
+    const int previous_cancelled_reads = cancelled_read_calls;
+    check(plainroot_render_text_bidi_source_analysis_advance_v1(
+              analysis, 64 * 1024) ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED,
+          "incremental advance reports cooperative source cancellation");
+    check(cancelled_read_calls > previous_cancelled_reads,
+          "cancelled incremental step reaches the source callback");
+    const plainroot_render_text_bidi_source_metrics_v1 paused =
+        get_metrics(analysis);
+    check(paused.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS,
+          "cancellation retains the resumable analysis state");
+    check(paused.source_bytes_scanned >= before_cancel.source_bytes_scanned &&
+              paused.source_bytes_scanned -
+                      before_cancel.source_bytes_scanned <=
+                  64 * 1024,
+          "cancellation retains all progress from its bounded scan slice");
+    generated.cancelled = 0;
+    while (get_metrics(analysis).status ==
+           PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS) {
+      const uint32_t step_status =
+          plainroot_render_text_bidi_source_analysis_advance_v1(
+              analysis, 64 * 1024);
+      if (step_status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED) {
+        check(0, "resumed source callback remains available");
+        break;
+      }
+    }
+    check(get_metrics(analysis).status ==
+              PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+          "incremental analysis resumes and completes after cancellation");
+    check(get_metrics(analysis).source_bytes_scanned == generated.length,
+          "resumed explicit-direction analysis does not rescan its prefix");
+    plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+  generated.cancelled = 0;
 
   storage.cancelled = 0;
   options = make_options(&storage);

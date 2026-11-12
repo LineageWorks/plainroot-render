@@ -3,6 +3,8 @@
 #include "text_bidi_n0_source.hpp"
 #include "text_bidi_source.hpp"
 
+#include <plainroot/render/text.h>
+
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -105,158 +107,344 @@ void cache_neutral_run_resolution(BidiWeakIndex *index,
   }
 }
 
+struct BidiWeakSourceIndexBuilder::Impl final {
+  Impl(const BidiParagraphSource &source_value, std::uint32_t direction_value,
+       BidiWeakIndex *result_value)
+      : source(source_value), direction(direction_value), result(result_value) {
+    status = detail::validate_bidi_source(source);
+    if (status != BidiExplicitWindowStatus::ok || result == nullptr ||
+        !valid_paragraph_direction(direction)) {
+      status = BidiExplicitWindowStatus::invalid_request;
+      complete = true;
+      return;
+    }
+
+    next.checkpoint_stride_bytes = kBidiWeakCheckpointStrideBytes;
+    next.source_identity = source.identity;
+    next.source_revision = source.revision;
+    next.source_byte_length = source.byte_length;
+    if (direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO) {
+      direction_scanner = std::make_unique<BidiUtf8Scanner>(source);
+      status = direction_scanner->seek(0);
+      if (status != BidiExplicitWindowStatus::ok)
+        complete = true;
+    } else {
+      const std::uint32_t level =
+          direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL ? 1 : 0;
+      status = initialize_index(level);
+      if (status != BidiExplicitWindowStatus::ok)
+        complete = true;
+    }
+  }
+
+  BidiExplicitWindowStatus initialize_index(std::uint32_t level) {
+    next.paragraph_level = static_cast<std::uint8_t>(level);
+    const std::size_t maximum_checkpoints =
+        source.byte_length / kBidiWeakCheckpointStrideBytes + 2;
+    next.checkpoints.reserve(maximum_checkpoints);
+    next.long_terminator_runs.reserve(maximum_checkpoints);
+    next.long_neutral_runs.reserve(maximum_checkpoints);
+    state = initial_bidi_weak_state(next.paragraph_level);
+    n0_builder = std::make_unique<BidiN0SourceBuilder>(
+        source.byte_length, next.paragraph_level);
+    next.checkpoints.push_back({0, state});
+    index_scanner = std::make_unique<BidiUtf8Scanner>(source);
+    status = index_scanner->seek(0);
+    if (status != BidiExplicitWindowStatus::ok)
+      return status;
+    stage = Stage::index;
+    return BidiExplicitWindowStatus::ok;
+  }
+
+  void update_retained_capacity() noexcept {
+    next.retained_capacity_bytes =
+        next.checkpoints.capacity() * sizeof(BidiWeakCheckpoint) +
+        next.long_terminator_runs.capacity() * sizeof(BidiWeakTerminatorRun) +
+        next.long_neutral_runs.capacity() * sizeof(BidiWeakNeutralRun) +
+        next.resolved_brackets.capacity() * sizeof(BidiWeakResolvedBracket) +
+        next.strong_blocks.capacity() * sizeof(BidiWeakStrongBlock);
+  }
+
+  void collect_scanner_reads(const std::unique_ptr<BidiUtf8Scanner> &scanner,
+                             std::uint64_t *collected) noexcept {
+    if (scanner == nullptr)
+      return;
+    const std::uint64_t current = scanner->source_bytes_read();
+    if (current >= *collected)
+      next.source_bytes_read += current - *collected;
+    *collected = current;
+  }
+
+  BidiExplicitWindowStatus advance_direction(std::uint32_t *processed) {
+    while (*processed < source_budget && !direction_complete) {
+      std::uint32_t byte_start = 0;
+      std::uint32_t byte_end = 0;
+      std::uint32_t codepoint = 0;
+      bool has_value = false;
+      status = direction_scanner->next(&byte_start, &byte_end, &codepoint,
+                                       &has_value);
+      collect_scanner_reads(direction_scanner, &direction_reads_collected);
+      if (status != BidiExplicitWindowStatus::ok)
+        return status;
+      if (!has_value) {
+        direction_level = 0;
+        direction_complete = true;
+        break;
+      }
+
+      const std::uint32_t byte_count = byte_end - byte_start;
+      next.source_bytes_scanned += byte_count;
+      *processed += byte_count;
+      const auto type = static_cast<UCharDirection>(
+          u_charDirection(static_cast<UChar32>(codepoint)));
+      if (type == U_BLOCK_SEPARATOR)
+        return BidiExplicitWindowStatus::paragraph_separator;
+      if (type == U_LEFT_TO_RIGHT_ISOLATE ||
+          type == U_RIGHT_TO_LEFT_ISOLATE || type == U_FIRST_STRONG_ISOLATE) {
+        if (isolate_depth != std::numeric_limits<std::uint32_t>::max())
+          ++isolate_depth;
+        continue;
+      }
+      if (type == U_POP_DIRECTIONAL_ISOLATE) {
+        if (isolate_depth > 0)
+          --isolate_depth;
+        continue;
+      }
+      if (isolate_depth != 0)
+        continue;
+      if (type == U_LEFT_TO_RIGHT) {
+        direction_level = 0;
+        direction_complete = true;
+      } else if (type == U_RIGHT_TO_LEFT || type == U_RIGHT_TO_LEFT_ARABIC) {
+        direction_level = 1;
+        direction_complete = true;
+      }
+    }
+
+    if (direction_complete)
+      return initialize_index(direction_level);
+    return BidiExplicitWindowStatus::ok;
+  }
+
+  BidiExplicitWindowStatus finish_index() {
+    if (state.pending_et_run || state.pending_neutral_run) {
+      const detail::BidiN0WeakStateSnapshot state_before{
+          state.pending_et_start_byte_offset, state.pending_et_run};
+      const bool had_pending_et = state.pending_et_run;
+      const auto pending_et_start = state.pending_et_start_byte_offset;
+      BidiWeakStepResult final_step;
+      detail::finish_bidi_weak_pass(source.byte_length, &state, &final_step);
+      n0_builder->finish_pending(state_before, final_step);
+      if (had_pending_et && pending_et_start < source.byte_length) {
+        const auto resolved_et_type = state.previous_resolved_type;
+        cache_et_run_resolution(&next, pending_et_start, source.byte_length,
+                                resolved_et_type);
+        if (source.byte_length - pending_et_start >
+            kBidiWeakCheckpointStrideBytes)
+          next.long_terminator_runs.push_back(
+              {pending_et_start, source.byte_length, resolved_et_type});
+      }
+      if (final_step.neutral_run_resolved) {
+        const auto run_start = final_step.neutral_run_start_byte_offset;
+        const auto run_end = final_step.neutral_run_byte_end;
+        cache_neutral_run_resolution(&next, run_start, run_end,
+                                     final_step.neutral_run_resolved_type);
+        if (run_end - run_start > kBidiWeakCheckpointStrideBytes)
+          next.long_neutral_runs.push_back(
+              {run_start, run_end, final_step.neutral_run_resolved_type});
+      }
+    }
+
+    n0_builder->finish(&next);
+    update_retained_capacity();
+    next.status = BidiExplicitWindowStatus::ok;
+    *result = std::move(next);
+    status = BidiExplicitWindowStatus::ok;
+    complete = true;
+    return status;
+  }
+
+  BidiExplicitWindowStatus advance_index(std::uint32_t *processed) {
+    while (*processed < source_budget && offset < source.byte_length) {
+      if (offset >= next_checkpoint_offset) {
+        next.checkpoints.push_back({offset, state});
+        if (next_checkpoint_offset >
+            std::numeric_limits<std::uint32_t>::max() -
+                kBidiWeakCheckpointStrideBytes)
+          next_checkpoint_offset = std::numeric_limits<std::uint32_t>::max();
+        else
+          next_checkpoint_offset += kBidiWeakCheckpointStrideBytes;
+      }
+
+      std::uint32_t source_start = 0;
+      std::uint32_t source_end = 0;
+      std::uint32_t codepoint = 0;
+      bool has_value = false;
+      status = index_scanner->next(&source_start, &source_end, &codepoint,
+                                   &has_value);
+      collect_scanner_reads(index_scanner, &index_reads_collected);
+      if (status != BidiExplicitWindowStatus::ok)
+        return status;
+      if (!has_value)
+        return BidiExplicitWindowStatus::source_read_failed;
+      offset = source_end;
+      const std::uint32_t byte_count = source_end - source_start;
+      next.source_bytes_scanned += byte_count;
+      *processed += byte_count;
+
+      BidiWeakStepResult ignored;
+      const detail::BidiN0WeakStateSnapshot state_before{
+          state.pending_et_start_byte_offset, state.pending_et_run};
+      const bool had_pending_et = state.pending_et_run;
+      const auto pending_et_start = state.pending_et_start_byte_offset;
+      const bool pending_et_preceded_by_en = state.pending_et_preceded_by_en;
+      const bool pending_et_resolution_known =
+          state.pending_et_resolution_known;
+      const auto pending_et_resolved_type = state.pending_et_resolved_type;
+      status = process_bidi_weak_codepoint(
+          direction_cache.classify(codepoint), source_start, source_end, &state,
+          &ignored);
+      if (status != BidiExplicitWindowStatus::ok)
+        return status;
+      n0_builder->consume(codepoint, source_start, source_end, state_before,
+                          state.pending_et_run, ignored);
+      if (had_pending_et && !state.pending_et_run) {
+        const auto resolved_type =
+            pending_et_resolution_known
+                ? pending_et_resolved_type
+                : static_cast<std::int8_t>(
+                      pending_et_preceded_by_en ||
+                              ignored.weak_input_type == U_EUROPEAN_NUMBER
+                          ? U_EUROPEAN_NUMBER
+                          : U_OTHER_NEUTRAL);
+        cache_et_run_resolution(&next, pending_et_start, source_start,
+                                resolved_type);
+        if (source_start - pending_et_start >
+            kBidiWeakCheckpointStrideBytes)
+          next.long_terminator_runs.push_back(
+              {pending_et_start, source_start, resolved_type});
+      }
+      if (ignored.neutral_run_resolved) {
+        const auto run_start = ignored.neutral_run_start_byte_offset;
+        const auto run_end = ignored.neutral_run_byte_end;
+        cache_neutral_run_resolution(&next, run_start, run_end,
+                                     ignored.neutral_run_resolved_type);
+        if (run_end - run_start > kBidiWeakCheckpointStrideBytes)
+          next.long_neutral_runs.push_back(
+              {run_start, run_end, ignored.neutral_run_resolved_type});
+      }
+    }
+    update_retained_capacity();
+    if (offset == source.byte_length)
+      return finish_index();
+    return BidiExplicitWindowStatus::ok;
+  }
+
+  BidiExplicitWindowStatus advance(std::uint32_t max_source_bytes,
+                                   bool *is_complete) {
+    if (is_complete != nullptr)
+      *is_complete = complete;
+    if (max_source_bytes == 0 || is_complete == nullptr)
+      return BidiExplicitWindowStatus::invalid_request;
+    if (complete)
+      return status;
+
+    source_budget = max_source_bytes;
+    std::uint32_t processed = 0;
+    if (direction_scanner != nullptr && !direction_complete) {
+      status = advance_direction(&processed);
+      if (status != BidiExplicitWindowStatus::ok) {
+        update_retained_capacity();
+        if (status != BidiExplicitWindowStatus::cancelled)
+          complete = true;
+        *is_complete = complete;
+        return status;
+      }
+    }
+    if (stage == Stage::index) {
+      status = advance_index(&processed);
+      if (status != BidiExplicitWindowStatus::ok) {
+        update_retained_capacity();
+        if (status != BidiExplicitWindowStatus::cancelled)
+          complete = true;
+      }
+    }
+    *is_complete = complete;
+    return status;
+  }
+
+  enum class Stage { direction, index };
+  BidiParagraphSource source{};
+  std::uint32_t direction = 0;
+  BidiWeakIndex *result = nullptr;
+  BidiWeakIndex next;
+  std::unique_ptr<BidiUtf8Scanner> direction_scanner;
+  std::unique_ptr<BidiUtf8Scanner> index_scanner;
+  std::unique_ptr<BidiN0SourceBuilder> n0_builder;
+  BidiDirectionCache direction_cache;
+  BidiWeakPassState state{};
+  Stage stage = Stage::direction;
+  BidiExplicitWindowStatus status = BidiExplicitWindowStatus::invalid_request;
+  std::uint32_t source_budget = 0;
+  std::uint32_t direction_level = 0;
+  std::uint32_t isolate_depth = 0;
+  std::uint32_t offset = 0;
+  std::uint32_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
+  std::uint64_t direction_reads_collected = 0;
+  std::uint64_t index_reads_collected = 0;
+  bool direction_complete = false;
+  bool complete = false;
+};
+
+BidiWeakSourceIndexBuilder::BidiWeakSourceIndexBuilder(
+    const BidiParagraphSource &source, std::uint32_t direction,
+    BidiWeakIndex *result)
+    : impl_(std::make_unique<Impl>(source, direction, result)) {}
+
+BidiWeakSourceIndexBuilder::~BidiWeakSourceIndexBuilder() = default;
+
+BidiExplicitWindowStatus BidiWeakSourceIndexBuilder::advance(
+    std::uint32_t max_source_bytes, bool *complete) {
+  return impl_->advance(max_source_bytes, complete);
+}
+
+BidiExplicitWindowStatus BidiWeakSourceIndexBuilder::status() const noexcept {
+  return impl_->status;
+}
+
+std::uint64_t BidiWeakSourceIndexBuilder::source_bytes_scanned() const noexcept {
+  return impl_->next.source_bytes_scanned;
+}
+
+std::uint64_t BidiWeakSourceIndexBuilder::source_bytes_read() const noexcept {
+  return impl_->next.source_bytes_read;
+}
+
+std::size_t BidiWeakSourceIndexBuilder::retained_capacity_bytes() const noexcept {
+  return impl_->next.retained_capacity_bytes;
+}
+
+std::uint32_t BidiWeakSourceIndexBuilder::paragraph_level() const noexcept {
+  return impl_->next.paragraph_level;
+}
+
 BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
                                             std::uint32_t direction,
                                             BidiWeakIndex *result) {
-  auto status = detail::validate_bidi_source(source);
-  if (status != BidiExplicitWindowStatus::ok ||
-      !valid_paragraph_direction(direction))
+  if (result == nullptr)
     return BidiExplicitWindowStatus::invalid_request;
-
-  BidiWeakIndex next;
-  next.checkpoint_stride_bytes = kBidiWeakCheckpointStrideBytes;
-  next.source_identity = source.identity;
-  next.source_revision = source.revision;
-  next.source_byte_length = source.byte_length;
-  const auto fail_with_metrics = [&](BidiExplicitWindowStatus failure) {
-    result->source_bytes_scanned = next.source_bytes_scanned;
-    result->source_bytes_read = next.source_bytes_read;
-    return failure;
-  };
-  std::uint32_t paragraph_level = 0;
-  status = choose_paragraph_level(source, direction, &paragraph_level,
-                                  &next.source_bytes_scanned,
-                                  &next.source_bytes_read);
-  if (status != BidiExplicitWindowStatus::ok)
-    return fail_with_metrics(status);
-  next.paragraph_level = static_cast<std::uint8_t>(paragraph_level);
-
-  const std::size_t maximum_checkpoints =
-      source.byte_length / kBidiWeakCheckpointStrideBytes + 2;
-  next.checkpoints.reserve(maximum_checkpoints);
-  next.long_terminator_runs.reserve(maximum_checkpoints);
-  next.long_neutral_runs.reserve(maximum_checkpoints);
-  BidiWeakPassState state = initial_bidi_weak_state(next.paragraph_level);
-  BidiN0SourceBuilder n0_builder(source.byte_length, next.paragraph_level);
-  BidiDirectionCache direction_cache;
-  next.checkpoints.push_back({0, state});
-  std::uint32_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
-  BidiUtf8Scanner scanner(source);
-  status = scanner.seek(0);
-  if (status != BidiExplicitWindowStatus::ok) {
-    next.source_bytes_read += scanner.source_bytes_read();
-    return fail_with_metrics(status);
-  }
-  std::uint32_t offset = 0;
-  while (offset < source.byte_length) {
-    if (offset >= next_checkpoint_offset) {
-      next.checkpoints.push_back({offset, state});
-      if (next_checkpoint_offset > std::numeric_limits<std::uint32_t>::max() -
-                                       kBidiWeakCheckpointStrideBytes)
-        next_checkpoint_offset = std::numeric_limits<std::uint32_t>::max();
-      else
-        next_checkpoint_offset += kBidiWeakCheckpointStrideBytes;
-    }
-
-    std::uint32_t source_start = 0;
-    std::uint32_t source_end = 0;
-    std::uint32_t codepoint = 0;
-    bool has_value = false;
-    status = scanner.next(&source_start, &source_end, &codepoint, &has_value);
+  BidiWeakSourceIndexBuilder builder(source, direction, result);
+  bool complete = false;
+  while (!complete) {
+    const auto status = builder.advance(
+        std::numeric_limits<std::uint32_t>::max(), &complete);
     if (status != BidiExplicitWindowStatus::ok) {
-      next.source_bytes_read += scanner.source_bytes_read();
-      return fail_with_metrics(status);
-    }
-    if (!has_value) {
-      next.source_bytes_read += scanner.source_bytes_read();
-      return fail_with_metrics(BidiExplicitWindowStatus::source_read_failed);
-    }
-    offset = source_end;
-    next.source_bytes_scanned += source_end - source_start;
-
-    BidiWeakStepResult ignored;
-    const detail::BidiN0WeakStateSnapshot state_before{
-        state.pending_et_start_byte_offset, state.pending_et_run};
-    const bool had_pending_et = state.pending_et_run;
-    const auto pending_et_start = state.pending_et_start_byte_offset;
-    const bool pending_et_preceded_by_en = state.pending_et_preceded_by_en;
-    const bool pending_et_resolution_known = state.pending_et_resolution_known;
-    const auto pending_et_resolved_type = state.pending_et_resolved_type;
-    status = process_bidi_weak_codepoint(
-        direction_cache.classify(codepoint), source_start, source_end, &state,
-        &ignored);
-    if (status != BidiExplicitWindowStatus::ok) {
-      next.source_bytes_read += scanner.source_bytes_read();
-      return fail_with_metrics(status);
-    }
-    n0_builder.consume(codepoint, source_start, source_end, state_before,
-                       state.pending_et_run, ignored);
-    if (had_pending_et && !state.pending_et_run) {
-      const auto resolved_type =
-          pending_et_resolution_known
-              ? pending_et_resolved_type
-              : static_cast<std::int8_t>(pending_et_preceded_by_en ||
-                                                 ignored.weak_input_type ==
-                                                     U_EUROPEAN_NUMBER
-                                             ? U_EUROPEAN_NUMBER
-                                             : U_OTHER_NEUTRAL);
-      cache_et_run_resolution(&next, pending_et_start, source_start,
-                              resolved_type);
-      if (source_start - pending_et_start > kBidiWeakCheckpointStrideBytes)
-        next.long_terminator_runs.push_back(
-            {pending_et_start, source_start, resolved_type});
-    }
-    if (ignored.neutral_run_resolved) {
-      const auto run_start = ignored.neutral_run_start_byte_offset;
-      const auto run_end = ignored.neutral_run_byte_end;
-      cache_neutral_run_resolution(&next, run_start, run_end,
-                                   ignored.neutral_run_resolved_type);
-      if (run_end - run_start > kBidiWeakCheckpointStrideBytes)
-        next.long_neutral_runs.push_back(
-            {run_start, run_end, ignored.neutral_run_resolved_type});
+      result->source_bytes_scanned = builder.source_bytes_scanned();
+      result->source_bytes_read = builder.source_bytes_read();
+      return status;
     }
   }
-  next.source_bytes_read += scanner.source_bytes_read();
-
-  if (state.pending_et_run || state.pending_neutral_run) {
-    const detail::BidiN0WeakStateSnapshot state_before{
-        state.pending_et_start_byte_offset, state.pending_et_run};
-    const bool had_pending_et = state.pending_et_run;
-    const auto pending_et_start = state.pending_et_start_byte_offset;
-    BidiWeakStepResult final_step;
-    detail::finish_bidi_weak_pass(source.byte_length, &state, &final_step);
-    n0_builder.finish_pending(state_before, final_step);
-    if (had_pending_et && pending_et_start < source.byte_length) {
-      const auto resolved_et_type = state.previous_resolved_type;
-      cache_et_run_resolution(&next, pending_et_start, source.byte_length,
-                              resolved_et_type);
-      if (source.byte_length - pending_et_start >
-          kBidiWeakCheckpointStrideBytes)
-        next.long_terminator_runs.push_back(
-            {pending_et_start, source.byte_length, resolved_et_type});
-    }
-    if (final_step.neutral_run_resolved) {
-      const auto run_start = final_step.neutral_run_start_byte_offset;
-      const auto run_end = final_step.neutral_run_byte_end;
-      cache_neutral_run_resolution(&next, run_start, run_end,
-                                   final_step.neutral_run_resolved_type);
-      if (run_end - run_start > kBidiWeakCheckpointStrideBytes)
-        next.long_neutral_runs.push_back(
-            {run_start, run_end, final_step.neutral_run_resolved_type});
-    }
-  }
-
-  n0_builder.finish(&next);
-
-  next.retained_capacity_bytes =
-      next.checkpoints.capacity() * sizeof(BidiWeakCheckpoint) +
-      next.long_terminator_runs.capacity() * sizeof(BidiWeakTerminatorRun) +
-      next.long_neutral_runs.capacity() * sizeof(BidiWeakNeutralRun) +
-      next.resolved_brackets.capacity() * sizeof(BidiWeakResolvedBracket) +
-      next.strong_blocks.capacity() * sizeof(BidiWeakStrongBlock);
-  next.status = BidiExplicitWindowStatus::ok;
-  *result = std::move(next);
-  return result->status;
+  return builder.status();
 }
 
 } // namespace plainroot::render::prototype::source_impl
