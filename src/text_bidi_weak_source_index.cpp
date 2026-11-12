@@ -202,6 +202,19 @@ struct BidiWeakSourceIndexBuilder::Impl final {
            !state.pending_et_run && !state.pending_neutral_run;
   }
 
+  bool can_batch_european_number_tail() const {
+    const auto &explicit_state = state.explicit_state;
+    return state.previous_w1 == U_EUROPEAN_NUMBER &&
+           explicit_state.stack_size == 1 &&
+           explicit_state.overflow_isolate_count == 0 &&
+           explicit_state.overflow_embedding_count == 0 &&
+           explicit_state.valid_isolate_count == 0 &&
+           explicit_state.stack[0].override ==
+               BidiExplicitOverride::neutral &&
+           !explicit_state.stack[0].isolate && !state.pending_separator &&
+           !state.pending_et_run && !state.pending_neutral_run;
+  }
+
   BidiExplicitWindowStatus advance_direction(std::uint32_t *processed) {
     while (*processed < source_budget && !direction_complete) {
       std::uint32_t byte_start = 0;
@@ -329,9 +342,9 @@ struct BidiWeakSourceIndexBuilder::Impl final {
       const bool pending_et_resolution_known =
           state.pending_et_resolution_known;
       const auto pending_et_resolved_type = state.pending_et_resolved_type;
-      status = process_bidi_weak_codepoint(
-          direction_cache.classify(codepoint), source_start, source_end, &state,
-          &ignored);
+      const auto input_type = direction_cache.classify(codepoint);
+      status = process_bidi_weak_codepoint(input_type, source_start, source_end,
+                                           &state, &ignored);
       if (status != BidiExplicitWindowStatus::ok)
         return status;
       const bool n0_ignores_whitespace =
@@ -369,6 +382,70 @@ struct BidiWeakSourceIndexBuilder::Impl final {
 
       const auto original_type =
           static_cast<UCharDirection>(ignored.explicit_result.original_type);
+
+      /* In the plain implicit state, one ASCII European number establishes a
+       * stable W1-W7/N1/N2 state for the rest of a consecutive digit run. The
+       * viewport query still resolves requested characters individually; the
+       * index only needs this repeated state and the aggregate N0 direction
+       * range. Preserve each checkpoint boundary while skipping redundant
+       * weak-state transitions. */
+      if (codepoint >= '0' && codepoint <= '9' &&
+          input_type == U_EUROPEAN_NUMBER &&
+          ignored.explicit_result.effective_type == U_EUROPEAN_NUMBER &&
+          !ignored.explicit_result.removed_from_implicit &&
+          can_batch_european_number_tail()) {
+        std::int8_t repeated_resolved_type = 0;
+        bool found_current_patch = false;
+        for (std::uint8_t i = 0; i < ignored.weak_patch_count; ++i) {
+          const auto &patch = ignored.weak_patches[i];
+          if (patch.source_byte_start == source_start &&
+              patch.source_byte_end == source_end) {
+            repeated_resolved_type = patch.type;
+            found_current_patch = true;
+            break;
+          }
+        }
+        if (found_current_patch) {
+          std::uint32_t run_end = source_end;
+          std::uint32_t run_codepoint_count = 0;
+          while (*processed < source_budget) {
+            std::uint32_t next_start = 0;
+            std::uint32_t next_end = 0;
+            std::uint32_t next_codepoint = 0;
+            bool next_has_value = false;
+            status = index_scanner->next(&next_start, &next_end,
+                                         &next_codepoint, &next_has_value);
+            collect_scanner_reads(index_scanner, &index_reads_collected);
+            if (status != BidiExplicitWindowStatus::ok)
+              break;
+            if (!next_has_value)
+              break;
+            if (next_codepoint < '0' || next_codepoint > '9') {
+              pending_index_source_start = next_start;
+              pending_index_source_end = next_end;
+              pending_index_codepoint = next_codepoint;
+              has_pending_index_codepoint = true;
+              break;
+            }
+
+            checkpoint_before(next_start);
+            const std::uint32_t next_byte_count = next_end - next_start;
+            offset = next_end;
+            next.source_bytes_scanned += next_byte_count;
+            *processed += next_byte_count;
+            ++run_codepoint_count;
+            run_end = next_end;
+          }
+          if (run_codepoint_count != 0)
+            n0_builder->consume_strong_run(
+                source_end, run_end, repeated_resolved_type,
+                run_codepoint_count);
+          if (status != BidiExplicitWindowStatus::ok)
+            return status;
+          continue;
+        }
+      }
+
       if (!can_batch_strong_direction(original_type))
         continue;
 

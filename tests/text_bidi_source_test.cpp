@@ -3,11 +3,13 @@
 #include <plainroot/render/text.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <unicode/ustring.h>
@@ -251,6 +253,96 @@ void streamed_bidi_source_matches_borrowed_memory_results() {
             replayed.items.front().weak_bidi_type ==
                 borrowed.items.back().weak_bidi_type,
         "streamed checkpoint query matches the full mixed-direction result");
+}
+
+void streamed_bidi_index_batches_stable_ascii_number_runs() {
+  constexpr std::uint32_t stride =
+      plainroot::render::prototype::kBidiWeakCheckpointStrideBytes;
+  constexpr std::size_t number_count = 2 * stride + 37;
+  const std::array<std::pair<std::string, std::int8_t>, 3> cases{{
+      {"A (", static_cast<std::int8_t>(U_LEFT_TO_RIGHT)},
+      {utf8(u"\u0627("), static_cast<std::int8_t>(U_ARABIC_NUMBER)},
+      {utf8(u"\u05d0("), static_cast<std::int8_t>(U_EUROPEAN_NUMBER)},
+  }};
+
+  for (std::size_t case_index = 0; case_index < cases.size(); ++case_index) {
+    const auto &[prefix, expected_number_type] = cases[case_index];
+    const std::size_t number_start = prefix.size();
+    const std::string paragraph =
+        prefix + std::string(number_count, '1') + ")Z";
+    GeneratedSource storage{paragraph, 0, 1009};
+    const auto source = make_source(
+        &storage, static_cast<std::uint32_t>(paragraph.size()),
+        0x2c10 + case_index);
+
+    BidiWeakIndex index;
+    check(build_bidi_weak_index(
+              source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+              &index) == BidiExplicitWindowStatus::ok,
+          "streamed index batches a long ASCII number run");
+    if (index.status != BidiExplicitWindowStatus::ok)
+      continue;
+
+    for (const std::size_t run_index : {0U, 1U, 2U}) {
+      const std::size_t target = number_start + run_index * stride + 4;
+      const std::size_t window_start = target - 2;
+      BidiExplicitWindow window;
+      BidiExplicitWindow reference;
+      check(resolve_bidi_weak_types_window(
+                index, source, static_cast<std::uint32_t>(window_start), 12,
+                &window) == BidiExplicitWindowStatus::ok,
+            "checkpoint query replays a window inside the batched number run");
+      check(resolve_bidi_weak_types_window(
+                paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                window_start, 12, &reference) == BidiExplicitWindowStatus::ok,
+            "borrowed reference resolves the matching bounded number window");
+      check(window.items.size() == 12,
+            "batched number query returns the complete requested window");
+      for (const auto &item : window.items) {
+        const auto expected = std::lower_bound(
+            reference.items.begin(), reference.items.end(),
+            item.source_byte_offset,
+            [](const auto &candidate, std::uint32_t source_offset) {
+              return candidate.source_byte_offset < source_offset;
+            });
+        check(expected != reference.items.end() &&
+                  expected->source_byte_offset == item.source_byte_offset &&
+                  expected->weak_bidi_type == item.weak_bidi_type &&
+                  expected->resolved_level == item.resolved_level,
+              "batched checkpoint output matches full-paragraph analysis");
+      }
+    }
+
+    BidiExplicitWindow first_digit;
+    check(resolve_bidi_weak_types_window(
+              paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+              number_start, 1, &first_digit) == BidiExplicitWindowStatus::ok &&
+              first_digit.items.size() == 1 &&
+              first_digit.items.front().weak_bidi_type == expected_number_type,
+          "number-run fixture exercises the expected W7 or W2 result");
+
+    for (const std::size_t bracket_offset : {number_start - 1,
+                                             number_start + number_count}) {
+      BidiExplicitWindow indexed_bracket;
+      BidiExplicitWindow reference_bracket;
+      check(resolve_bidi_weak_types_window(
+                index, source, static_cast<std::uint32_t>(bracket_offset), 1,
+                &indexed_bracket) == BidiExplicitWindowStatus::ok,
+            "source index resolves a bracket adjacent to a batched number run");
+      check(resolve_bidi_weak_types_window(
+                paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                bracket_offset, 1, &reference_bracket) ==
+                BidiExplicitWindowStatus::ok,
+            "borrowed reference resolves the matching paired bracket");
+      check(indexed_bracket.items.size() == 1 &&
+                reference_bracket.items.size() == 1 &&
+                indexed_bracket.items.front().weak_bidi_type ==
+                    reference_bracket.items.front().weak_bidi_type &&
+                indexed_bracket.items.front().resolved_level ==
+                    reference_bracket.items.front().resolved_level,
+            "batched N0 counts preserve both paired bracket directions");
+    }
+  }
 }
 
 void implicit_levels_match_icu_for_supported_mixed_paragraphs() {
@@ -603,6 +695,7 @@ void streamed_n0_reports_bracket_stack_fallback() {
 int main() {
   streamed_bidi_source_handles_boundaries_staleness_and_failures();
   streamed_bidi_source_matches_borrowed_memory_results();
+  streamed_bidi_index_batches_stable_ascii_number_runs();
   implicit_levels_match_icu_for_supported_mixed_paragraphs();
   streamed_bidi_checkpoint_levels_match_icu_across_long_mixed_text();
   streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();
