@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct test_source {
@@ -346,6 +347,57 @@ int main(void) {
     check(large_metrics.retained_index_capacity_bytes < generated.length / 4,
           "large-source analysis retains a sparse index, not paragraph bytes");
     plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+  }
+
+  const size_t neutral_run_bytes = 1024 * 1024;
+  char *neutral_text = (char *)malloc(neutral_run_bytes + 3);
+  check(neutral_text != NULL, "allocate a long neutral-run fixture");
+  if (neutral_text != NULL) {
+    neutral_text[0] = 'a';
+    memset(neutral_text + 1, ' ', neutral_run_bytes);
+    neutral_text[neutral_run_bytes + 1] = (char)0xd8;
+    neutral_text[neutral_run_bytes + 2] = (char)0xa7;
+    test_source neutral_storage = {
+        neutral_text, neutral_run_bytes + 3, 64 * 1024, 54, 3, 0, 0, 0};
+    options = make_options(&neutral_storage);
+    analysis = plainroot_render_text_bidi_source_analysis_create_v1(&options);
+    check(analysis != NULL, "analyze a long whitespace-neutral run");
+    if (analysis != NULL) {
+      const plainroot_render_text_bidi_source_metrics_v1 neutral_metrics =
+          get_metrics(analysis);
+      check(neutral_metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+            "complete long whitespace-neutral analysis");
+      window = plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+          analysis, neutral_storage.identity, neutral_storage.revision,
+          64 * 1024, 32);
+      check(window != NULL,
+            "resolve a source window from inside a neutral-run checkpoint");
+      if (window != NULL) {
+        const plainroot_render_text_bidi_source_window_metrics_v1
+            neutral_window = get_window_metrics(window);
+        check(neutral_window.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK &&
+                  neutral_window.item_count == 32,
+              "long neutral-run checkpoint resolves a complete window");
+        for (size_t index = 0; index < neutral_window.item_count; ++index) {
+          plainroot_render_text_bidi_source_item_v1 item = {0};
+          item.struct_size = sizeof(item);
+          check(plainroot_render_text_bidi_source_window_get_item_v1(
+                    window, index, &item),
+                "read an item from the long neutral-run window");
+          check(item.codepoint == ' ' &&
+                    item.original_class ==
+                        PLAINROOT_RENDER_TEXT_BIDI_CLASS_WS &&
+                    item.weak_resolved_class ==
+                        PLAINROOT_RENDER_TEXT_BIDI_CLASS_WS &&
+                    item.resolved_level == 0 &&
+                    item.source_byte_offset == 64 * 1024 + index,
+                "checkpoint retains the resolved whitespace range and offsets");
+        }
+        plainroot_render_text_bidi_source_window_destroy_v1(window);
+      }
+      plainroot_render_text_bidi_source_analysis_destroy_v1(analysis);
+    }
+    free(neutral_text);
   }
 
   options = make_options(&generated);
