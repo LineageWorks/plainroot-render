@@ -64,6 +64,15 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
     UChar32 codepoint, std::uint32_t source_byte_offset,
     std::uint32_t source_byte_end, BidiWeakPassState *state,
     BidiWeakStepResult *result) {
+  return process_bidi_weak_codepoint(u_charDirection(codepoint),
+                                     source_byte_offset, source_byte_end, state,
+                                     result);
+}
+
+BidiExplicitWindowStatus process_bidi_weak_codepoint(
+    UCharDirection original_type, std::uint32_t source_byte_offset,
+    std::uint32_t source_byte_end, BidiWeakPassState *state,
+    BidiWeakStepResult *result) {
   if (state == nullptr || result == nullptr ||
       source_byte_end <= source_byte_offset)
     return BidiExplicitWindowStatus::invalid_request;
@@ -72,7 +81,6 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
   result->weak_input_type = 0;
   result->neutral_run_resolved = false;
 
-  const auto original_type = u_charDirection(codepoint);
   if (is_isolate_type(original_type))
     return BidiExplicitWindowStatus::unsupported_isolates;
 

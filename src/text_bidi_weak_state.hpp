@@ -67,6 +67,10 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
     UChar32 codepoint, std::uint32_t source_byte_offset,
     std::uint32_t source_byte_end, BidiWeakPassState *state,
     BidiWeakStepResult *result);
+BidiExplicitWindowStatus process_bidi_weak_codepoint(
+    UCharDirection original_type, std::uint32_t source_byte_offset,
+    std::uint32_t source_byte_end, BidiWeakPassState *state,
+    BidiWeakStepResult *result);
 void finish_bidi_weak_pass(std::uint32_t paragraph_byte_length,
                            BidiWeakPassState *state,
                            BidiWeakStepResult *result);

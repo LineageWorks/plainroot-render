@@ -4,6 +4,7 @@
 #include "text_bidi_source.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <utility>
 
@@ -17,6 +18,28 @@ using detail::BidiWeakPassState;
 using detail::BidiWeakStepResult;
 using detail::initial_bidi_weak_state;
 using detail::process_bidi_weak_codepoint;
+
+class BidiDirectionCache final {
+public:
+  UCharDirection classify(std::uint32_t codepoint) noexcept {
+    const std::size_t slot = codepoint & (kSlotCount - 1);
+    if (codepoints_[slot] == codepoint)
+      return static_cast<UCharDirection>(directions_[slot]);
+    const auto direction = u_charDirection(static_cast<UChar32>(codepoint));
+    codepoints_[slot] = codepoint;
+    directions_[slot] = static_cast<std::int8_t>(direction);
+    return direction;
+  }
+
+private:
+  static constexpr std::size_t kSlotCount = 512;
+  std::array<std::uint32_t, kSlotCount> codepoints_ = [] {
+    std::array<std::uint32_t, kSlotCount> values{};
+    values.fill(std::numeric_limits<std::uint32_t>::max());
+    return values;
+  }();
+  std::array<std::int8_t, kSlotCount> directions_{};
+};
 
 std::size_t first_checkpoint_after(const BidiWeakIndex &index,
                                    std::uint32_t byte_offset) {
@@ -115,6 +138,7 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
   next.long_neutral_runs.reserve(maximum_checkpoints);
   BidiWeakPassState state = initial_bidi_weak_state(next.paragraph_level);
   BidiN0SourceBuilder n0_builder(source.byte_length, next.paragraph_level);
+  BidiDirectionCache direction_cache;
   next.checkpoints.push_back({0, state});
   std::uint32_t next_checkpoint_offset = kBidiWeakCheckpointStrideBytes;
   BidiUtf8Scanner scanner(source);
@@ -158,9 +182,9 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
     const bool pending_et_preceded_by_en = state.pending_et_preceded_by_en;
     const bool pending_et_resolution_known = state.pending_et_resolution_known;
     const auto pending_et_resolved_type = state.pending_et_resolved_type;
-    status =
-        process_bidi_weak_codepoint(static_cast<UChar32>(codepoint),
-                                    source_start, source_end, &state, &ignored);
+    status = process_bidi_weak_codepoint(
+        direction_cache.classify(codepoint), source_start, source_end, &state,
+        &ignored);
     if (status != BidiExplicitWindowStatus::ok) {
       next.source_bytes_read += scanner.source_bytes_read();
       return fail_with_metrics(status);
