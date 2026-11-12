@@ -128,6 +128,23 @@ typedef struct plainroot_render_text_bidi_source_window_metrics_v1 {
   size_t item_count;
 } plainroot_render_text_bidi_source_window_metrics_v1;
 
+/* Resolved logical neighbors immediately outside a bounded source window.
+ * This query is independent of the window's visual-run result so clients that
+ * do not need caret affinity at clipped bidi boundaries pay no extra reads.
+ * A missing edge can mean paragraph boundary, an omitted formatting control,
+ * or an unavailable neighbor result. Levels use Plainroot's stable resolved
+ * UAX #9 level values. */
+typedef struct plainroot_render_text_bidi_source_window_edges_v1 {
+  uint32_t struct_size;
+  uint32_t status;
+  uint32_t has_preceding_level;
+  uint32_t preceding_resolved_level;
+  uint32_t has_following_level;
+  uint32_t following_resolved_level;
+  uint64_t source_bytes_scanned;
+  uint64_t source_bytes_read;
+} plainroot_render_text_bidi_source_window_edges_v1;
+
 typedef struct plainroot_render_text_bidi_source_item_v1 {
   uint32_t struct_size;
   uint32_t codepoint;
@@ -172,6 +189,19 @@ typedef struct plainroot_render_text_bidi_source_layout_options_v1 {
   uint32_t shaping_context_item_offset;
   uint64_t output_budget_bytes;
 } plainroot_render_text_bidi_source_layout_options_v1;
+
+/* V2 optionally supplies the bidi levels immediately outside the source
+ * window. The layout adds the missing alternate caret affinity at a clipped
+ * edge only when the adjacent resolved level has opposite direction parity
+ * from the first or last logical visible run. */
+typedef struct plainroot_render_text_bidi_source_layout_options_v2 {
+  uint32_t struct_size;
+  plainroot_render_text_bidi_source_layout_options_v1 base;
+  uint32_t has_preceding_level;
+  uint32_t preceding_resolved_level;
+  uint32_t has_following_level;
+  uint32_t following_resolved_level;
+} plainroot_render_text_bidi_source_layout_options_v2;
 
 #define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_LAYOUT_MAX_OUTPUT_BYTES_V1           \
   (16u * 1024u * 1024u)
@@ -222,6 +252,12 @@ plainroot_render_text_bidi_source_analysis_resolve_window_v1(
     const plainroot_render_text_bidi_source_analysis_v1 *analysis,
     uint64_t expected_identity, uint64_t expected_revision,
     uint64_t byte_offset, uint64_t byte_length);
+PLAINROOT_RENDER_API int
+plainroot_render_text_bidi_source_analysis_resolve_window_edges_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    uint64_t expected_identity, uint64_t expected_revision,
+    uint64_t byte_offset, uint64_t byte_length,
+    plainroot_render_text_bidi_source_window_edges_v1 *edges);
 PLAINROOT_RENDER_API void plainroot_render_text_bidi_source_window_destroy_v1(
     plainroot_render_text_bidi_source_window_v1 *window);
 PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_window_get_metrics_v1(
@@ -241,6 +277,10 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_bidi_source_window_v1(
     const plainroot_render_text_context *context,
     const plainroot_render_text_bidi_source_layout_options_v1 *options);
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_bidi_source_window_v2(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_bidi_source_layout_options_v2 *options);
 
 #ifdef __cplusplus
 }

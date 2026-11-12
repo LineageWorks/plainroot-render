@@ -305,4 +305,50 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
   }
 }
 
+plainroot_render_text_layout*
+plainroot_render_text_layout_create_bidi_source_window_v2(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_bidi_source_layout_options_v2* options) {
+  if (options == nullptr || options->struct_size != sizeof(*options) ||
+      options->base.struct_size != sizeof(options->base) ||
+      options->has_preceding_level > 1 || options->has_following_level > 1 ||
+      (options->has_preceding_level == 0 &&
+       options->preceding_resolved_level != 0) ||
+      (options->has_following_level == 0 &&
+       options->following_resolved_level != 0) ||
+      (options->has_preceding_level != 0 &&
+       options->preceding_resolved_level > 125) ||
+      (options->has_following_level != 0 &&
+       options->following_resolved_level > 125))
+    return nullptr;
+
+  auto* layout = plainroot_render_text_layout_create_bidi_source_window_v1(
+      context, &options->base);
+  if (layout == nullptr) return nullptr;
+
+  const auto first_logical_run = std::min_element(
+      options->base.visual_runs,
+      options->base.visual_runs + options->base.visual_run_count,
+      [](const auto& left, const auto& right) {
+        return left.byte_start < right.byte_start;
+      });
+  const auto last_logical_run = std::max_element(
+      options->base.visual_runs,
+      options->base.visual_runs + options->base.visual_run_count,
+      [](const auto& left, const auto& right) {
+        return left.byte_end < right.byte_end;
+      });
+  layout->has_preceding_bidi_boundary =
+      options->has_preceding_level != 0 &&
+      ((options->preceding_resolved_level ^
+        first_logical_run->resolved_level) &
+       1U) != 0;
+  layout->has_following_bidi_boundary =
+      options->has_following_level != 0 &&
+      ((options->following_resolved_level ^
+        last_logical_run->resolved_level) &
+       1U) != 0;
+  return layout;
+}
+
 }  // extern "C"

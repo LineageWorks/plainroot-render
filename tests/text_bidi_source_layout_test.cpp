@@ -308,6 +308,185 @@ int main() {
   check(context != nullptr, "creates the text context");
   if (!context) return 1;
 
+  const auto check_streaming_clipped_edge =
+      [&](std::string paragraph, std::uint64_t window_offset,
+          bool preceding_edge) {
+        Source edge_source{paragraph};
+        edge_source.max_read = 64 * 1024;
+        Analysis edge_analysis(make_analysis(&edge_source));
+        check(edge_analysis != nullptr,
+              "creates a large source-backed bidi analysis");
+        if (!edge_analysis) return;
+
+        constexpr std::uint32_t visible_length = 3;
+        Window edge_window(
+            plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+                edge_analysis.get(), edge_source.identity,
+                edge_source.revision, window_offset, visible_length));
+        check(edge_window != nullptr, "resolves a clipped streaming window");
+        if (!edge_window) return;
+        const auto edge_runs = get_runs(edge_window.get());
+        check(!edge_runs.empty(), "clipped streaming window has visual runs");
+        if (edge_runs.empty()) return;
+
+        plainroot_render_text_bidi_source_window_edges_v1 edges{};
+        edges.struct_size = sizeof(edges);
+        check(plainroot_render_text_bidi_source_analysis_resolve_window_edges_v1(
+                  edge_analysis.get(), edge_source.identity,
+                  edge_source.revision, window_offset, visible_length,
+                  &edges) != 0 &&
+                  edges.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+              "resolves adjacent levels for a streaming source window");
+        check(edges.source_bytes_scanned <= 2 * 64 * 1024 + 8 &&
+                  edges.source_bytes_read <= 2 * 64 * 1024 + 64,
+              "keeps adjacent-level rescans within two bidi checkpoints");
+        const auto& edge_run = *std::min_element(
+            edge_runs.begin(), edge_runs.end(),
+            [&](const auto& left, const auto& right) {
+              return preceding_edge ? left.byte_start < right.byte_start
+                                    : left.byte_end > right.byte_end;
+            });
+        const std::uint32_t adjacent_level = preceding_edge
+            ? edges.preceding_resolved_level
+            : edges.following_resolved_level;
+        check((preceding_edge ? edges.has_preceding_level
+                              : edges.has_following_level) != 0 &&
+                  ((adjacent_level ^ edge_run.resolved_level) & 1U) != 0,
+              "streaming edge metadata reports the opposite direction");
+
+        plainroot_render_text_bidi_source_window_metrics_v1 window_metrics{};
+        window_metrics.struct_size = sizeof(window_metrics);
+        check(plainroot_render_text_bidi_source_window_get_metrics_v1(
+                  edge_window.get(), &window_metrics) != 0,
+              "reads clipped source-window metrics");
+        const char* visible_text = paragraph.data() + window_offset;
+        const std::string shaping_context = preceding_edge ? "אabc" : "abcא";
+        const auto direction = window_metrics.paragraph_level == 0
+            ? PLAINROOT_RENDER_TEXT_LTR
+            : PLAINROOT_RENDER_TEXT_RTL;
+        plainroot_render_text_bidi_source_layout_options_v1 base{};
+        base.struct_size = sizeof(base);
+        base.base.struct_size = sizeof(base.base);
+        base.base.base.struct_size = sizeof(base.base.base);
+        base.base.base.utf8 = visible_text;
+        base.base.base.utf8_length = visible_length;
+        base.base.base.font_size = 20.0F;
+        base.base.base.direction = direction;
+        base.base.base.language = "en";
+        base.base.font_weight = 400.0F;
+        base.source_window_byte_offset = window_offset;
+        base.visual_runs = edge_runs.data();
+        base.visual_run_count = edge_runs.size();
+        base.shaping_context_utf8 = shaping_context.data();
+        base.shaping_context_utf8_length =
+            static_cast<std::uint32_t>(shaping_context.size());
+        base.shaping_context_item_offset =
+            preceding_edge ? 2U : 0U;
+        base.output_budget_bytes = 1024 * 1024;
+        Layout legacy(plainroot_render_text_layout_create_bidi_source_window_v1(
+            context.get(), &base));
+        check(legacy != nullptr,
+              "creates legacy source layout without edge metadata");
+        if (!legacy) return;
+
+        plainroot_render_text_bidi_source_layout_options_v2 extended{};
+        extended.struct_size = sizeof(extended);
+        extended.base = base;
+        if (preceding_edge) {
+          extended.has_preceding_level = edges.has_preceding_level;
+          extended.preceding_resolved_level = edges.preceding_resolved_level;
+        } else {
+          extended.has_following_level = edges.has_following_level;
+          extended.following_resolved_level = edges.following_resolved_level;
+        }
+        Layout layout(plainroot_render_text_layout_create_bidi_source_window_v2(
+            context.get(), &extended));
+        check(layout != nullptr,
+              "creates source layout with adjacent bidi levels");
+        if (!layout) return;
+
+        const std::uint32_t boundary_offset =
+            preceding_edge ? 0 : visible_length;
+        const std::uint32_t expected_affinity = preceding_edge
+            ? PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING
+            : PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING;
+        const auto legacy_carets = get_carets(legacy.get());
+        const auto extended_carets = get_carets(layout.get());
+        const auto has_affinity = [=](const auto& carets,
+                                      std::uint32_t affinity) {
+          return std::any_of(
+              carets.begin(), carets.end(), [&](const auto& caret) {
+                return std::get<0>(caret) == boundary_offset &&
+                       std::get<1>(caret) == affinity;
+              });
+        };
+        const std::uint32_t existing_affinity = preceding_edge
+            ? PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING
+            : PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING;
+        check(has_affinity(legacy_carets, existing_affinity) &&
+                  !has_affinity(legacy_carets, expected_affinity),
+              "legacy source layout has only the visible edge affinity");
+        check(has_affinity(extended_carets, existing_affinity) &&
+                  has_affinity(extended_carets, expected_affinity),
+              "source layout preserves both affinities at a clipped bidi edge");
+      };
+
+  const std::string large_suffix(256 * 1024, 'x');
+  check_streaming_clipped_edge(std::string("א") + "abc" + large_suffix, 2,
+                               true);
+  check_streaming_clipped_edge(std::string("abc") + "א" + large_suffix, 0,
+                               false);
+  const std::size_t near_checkpoint_prefix = 64 * 1024 - 512;
+  check_streaming_clipped_edge(
+      std::string(near_checkpoint_prefix, 'x') + "אabc" + large_suffix,
+      near_checkpoint_prefix + 2, true);
+
+  {
+    /* The preceding space is neutral, but resolves LTR from both surrounding
+     * Latin strong characters even though the paragraph base direction is
+     * RTL. Edge lookup must retain that paragraph context instead of assigning
+     * the paragraph base level to an isolated one-codepoint query. */
+    const std::string contextual_paragraph =
+        std::string("א a abc") + large_suffix;
+    Source contextual_source{contextual_paragraph};
+    contextual_source.max_read = 64 * 1024;
+    Analysis contextual_analysis(make_analysis(&contextual_source));
+    check(contextual_analysis != nullptr,
+          "creates a large source with contextual neutral bidi edges");
+    if (contextual_analysis != nullptr) {
+      constexpr std::uint64_t visible_offset = 5;
+      constexpr std::uint32_t visible_length = 3;
+      Window contextual_window(
+          plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+              contextual_analysis.get(), contextual_source.identity,
+              contextual_source.revision, visible_offset, visible_length));
+      check(contextual_window != nullptr,
+            "resolves a window beside a contextual neutral");
+      if (contextual_window != nullptr) {
+        const auto contextual_runs = get_runs(contextual_window.get());
+        plainroot_render_text_bidi_source_window_edges_v1 contextual_edges{};
+        contextual_edges.struct_size = sizeof(contextual_edges);
+        const bool resolved_edges =
+            plainroot_render_text_bidi_source_analysis_resolve_window_edges_v1(
+                contextual_analysis.get(), contextual_source.identity,
+                contextual_source.revision, visible_offset, visible_length,
+                &contextual_edges) != 0 &&
+            contextual_edges.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK &&
+            contextual_edges.has_preceding_level != 0;
+        const auto first_run = std::min_element(
+            contextual_runs.begin(), contextual_runs.end(),
+            [](const auto& left, const auto& right) {
+              return left.byte_start < right.byte_start;
+            });
+        check(!contextual_runs.empty() && resolved_edges &&
+                  ((contextual_edges.preceding_resolved_level ^
+                    first_run->resolved_level) &
+                   1U) == 0,
+              "resolves a clipped neutral from its surrounding strong context");
+      }
+    }
+  }
+
   const std::string paragraph = "header (مرحبا) PlainrootDE 123 tail";
   Source source{paragraph};
   Analysis analysis(make_analysis(&source));

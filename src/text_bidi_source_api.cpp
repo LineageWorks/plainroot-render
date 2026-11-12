@@ -1,6 +1,7 @@
 #include <plainroot/render/text_bidi_source_prototype.h>
 
 #include "text_bidi_source.hpp"
+#include "text_bidi_source_edges.hpp"
 #include "text_bidi_source_full_fallback.hpp"
 #include "text_bidi_source_order.hpp"
 #include "text_bidi_weak_source_internal.hpp"
@@ -476,6 +477,61 @@ plainroot_render_text_bidi_source_analysis_resolve_window_v1(
   } catch (...) {
     return nullptr;
   }
+}
+
+int plainroot_render_text_bidi_source_analysis_resolve_window_edges_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    std::uint64_t expected_identity, std::uint64_t expected_revision,
+    std::uint64_t byte_offset, std::uint64_t byte_length,
+    plainroot_render_text_bidi_source_window_edges_v1 *edges) {
+  if (edges == nullptr || edges->struct_size != sizeof(*edges)) return 0;
+  const std::uint32_t struct_size = edges->struct_size;
+  *edges = {};
+  edges->struct_size = struct_size;
+  edges->status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST;
+  if (analysis == nullptr) return 1;
+  if (analysis->status != PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK) {
+    edges->status = analysis->status;
+    return 1;
+  }
+  if (expected_identity != analysis->source.identity ||
+      expected_revision != analysis->source.revision) {
+    edges->status = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_STALE;
+    return 1;
+  }
+  if (analysis->source.byte_length > static_cast<std::uint64_t>(INT32_MAX) ||
+      byte_length == 0 ||
+      byte_length > PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_MAX_BYTES_V1 ||
+      byte_offset > analysis->source.byte_length ||
+      byte_length > analysis->source.byte_length - byte_offset)
+    return 1;
+
+  const auto window_start = static_cast<std::uint32_t>(byte_offset);
+  const auto window_end = static_cast<std::uint32_t>(byte_offset + byte_length);
+  plainroot::render::prototype::detail::BidiSourceWindowEdges resolved_edges;
+  BidiExplicitWindowStatus status = BidiExplicitWindowStatus::resource_limit;
+  try {
+    status = plainroot::render::prototype::detail::
+        resolve_bidi_source_window_edges(
+            analysis->paragraph, analysis->index, analysis->full_fallback.get(),
+            window_start, window_end, &resolved_edges);
+  } catch (...) {
+    status = BidiExplicitWindowStatus::resource_limit;
+  }
+  edges->status = map_status(status);
+  edges->source_bytes_scanned = resolved_edges.source_bytes_scanned;
+  edges->source_bytes_read = resolved_edges.source_bytes_read;
+  if (status == BidiExplicitWindowStatus::ok) {
+    edges->has_preceding_level =
+        resolved_edges.has_preceding_level ? 1U : 0U;
+    edges->preceding_resolved_level =
+        resolved_edges.preceding_resolved_level;
+    edges->has_following_level =
+        resolved_edges.has_following_level ? 1U : 0U;
+    edges->following_resolved_level =
+        resolved_edges.following_resolved_level;
+  }
+  return 1;
 }
 
 void plainroot_render_text_bidi_source_window_destroy_v1(
