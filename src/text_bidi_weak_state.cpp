@@ -81,6 +81,43 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
   result->weak_input_type = 0;
   result->neutral_run_resolved = false;
 
+  const bool plain_strong_type =
+      original_type == U_LEFT_TO_RIGHT || original_type == U_RIGHT_TO_LEFT ||
+      original_type == U_RIGHT_TO_LEFT_ARABIC;
+  if (plain_strong_type && state->explicit_state.stack_size == 1 &&
+      state->explicit_state.overflow_isolate_count == 0 &&
+      state->explicit_state.overflow_embedding_count == 0 &&
+      state->explicit_state.valid_isolate_count == 0 &&
+      state->explicit_state.stack[0].override ==
+          BidiExplicitOverride::neutral &&
+      !state->explicit_state.stack[0].isolate && !state->pending_separator &&
+      !state->pending_et_run && !state->pending_neutral_run) {
+    /* In an unmodified paragraph state, these strong classes need no X rules
+     * or deferred W/N resolution. Apply their stable state transition directly
+     * and retain the same per-codepoint weak and resolved patches. */
+    result->explicit_result.original_type =
+        static_cast<std::int8_t>(original_type);
+    result->explicit_result.effective_type =
+        static_cast<std::int8_t>(original_type);
+    result->explicit_result.level = state->explicit_state.stack[0].level;
+    result->explicit_result.removed_from_implicit = false;
+
+    state->previous_w1 = static_cast<std::int8_t>(original_type);
+    state->previous_w2_strong = static_cast<std::int8_t>(original_type);
+    auto resolved_type = static_cast<std::int8_t>(original_type);
+    if (original_type == U_RIGHT_TO_LEFT_ARABIC)
+      resolved_type = static_cast<std::int8_t>(U_RIGHT_TO_LEFT);
+    result->weak_input_type = resolved_type;
+    accept_w7_type(source_byte_offset, source_byte_end, resolved_type,
+                   result->explicit_result.level,
+                   state->previous_w7_strong == U_LEFT_TO_RIGHT, state,
+                   result);
+    state->previous_resolved_type = resolved_type;
+    state->previous_w4_input_type = resolved_type;
+    state->previous_w7_strong = resolved_type;
+    return BidiExplicitWindowStatus::ok;
+  }
+
   if (is_isolate_type(original_type))
     return BidiExplicitWindowStatus::unsupported_isolates;
 
