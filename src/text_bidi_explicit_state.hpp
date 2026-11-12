@@ -23,6 +23,9 @@ BidiExplicitWindowStatus find_paragraph_level(std::string_view text,
 BidiExplicitWindowStatus process_explicit_codepoint(
     UChar32 codepoint, BidiExplicitState *state,
     ExplicitCodepointResult *result);
+BidiExplicitWindowStatus process_explicit_codepoint(
+    UCharDirection original_type, BidiExplicitState *state,
+    ExplicitCodepointResult *result);
 
 }  // namespace plainroot::render::prototype::detail
 

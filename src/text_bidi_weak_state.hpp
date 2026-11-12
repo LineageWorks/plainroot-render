@@ -9,9 +9,9 @@
 namespace plainroot::render::prototype::detail {
 
 struct BidiWeakTypePatch final {
-  std::uint32_t source_byte_start = 0;
-  std::uint32_t source_byte_end = 0;
-  std::int8_t type = 0;
+  std::uint32_t source_byte_start;
+  std::uint32_t source_byte_end;
+  std::int8_t type;
 };
 
 struct BidiWeakPassState final {
@@ -46,17 +46,20 @@ struct BidiWeakPassState final {
   bool pending_et_n_applied = false;
 };
 
+/* Scratch output. The producer resets counts and flags before use, and only
+ * entries below each count are valid. Keep patch arrays uninitialized so a
+ * source scan does not clear them for every code point. */
 struct BidiWeakStepResult final {
   ExplicitCodepointResult explicit_result{};
-  std::array<BidiWeakTypePatch, 8> weak_patches{};
-  std::uint8_t weak_patch_count = 0;
-  std::array<BidiWeakTypePatch, 8> patches{};
-  std::uint8_t patch_count = 0;
-  std::int8_t weak_input_type = 0;
-  bool neutral_run_resolved = false;
-  std::uint32_t neutral_run_start_byte_offset = 0;
-  std::uint32_t neutral_run_byte_end = 0;
-  std::int8_t neutral_run_resolved_type = 0;
+  std::array<BidiWeakTypePatch, 8> weak_patches;
+  std::uint8_t weak_patch_count;
+  std::array<BidiWeakTypePatch, 8> patches;
+  std::uint8_t patch_count;
+  std::int8_t weak_input_type;
+  bool neutral_run_resolved;
+  std::uint32_t neutral_run_start_byte_offset;
+  std::uint32_t neutral_run_byte_end;
+  std::int8_t neutral_run_resolved_type;
 };
 
 BidiWeakPassState initial_bidi_weak_state(std::uint8_t paragraph_level);

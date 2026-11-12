@@ -18,22 +18,32 @@ using detail::BidiWeakStepResult;
 using detail::initial_bidi_weak_state;
 using detail::process_bidi_weak_codepoint;
 
+std::size_t first_checkpoint_after(const BidiWeakIndex &index,
+                                   std::uint32_t byte_offset) {
+  if (index.checkpoint_stride_bytes == 0)
+    return index.checkpoints.size();
+
+  // Checkpoints are emitted in stride order, so the byte offset selects the
+  // first possible vector slot directly. Account for UTF-8 checkpoints that
+  // land a few bytes after the exact stride boundary.
+  std::size_t candidate = std::min<std::size_t>(
+      byte_offset / index.checkpoint_stride_bytes, index.checkpoints.size());
+  while (candidate < index.checkpoints.size() &&
+         index.checkpoints[candidate].source_byte_offset <= byte_offset)
+    ++candidate;
+  return candidate;
+}
+
 } // namespace
 
 void cache_et_run_resolution(BidiWeakIndex *index, std::uint32_t run_start,
                              std::uint32_t run_end, std::int8_t resolved_type) {
-  const auto first = std::upper_bound(
-      index->checkpoints.begin(), index->checkpoints.end(), run_start,
-      [](std::uint32_t offset, const BidiWeakCheckpoint &checkpoint) {
-        return offset < checkpoint.source_byte_offset;
-      });
-  const auto last = std::upper_bound(
-      first, index->checkpoints.end(), run_end,
-      [](std::uint32_t offset, const BidiWeakCheckpoint &checkpoint) {
-        return offset < checkpoint.source_byte_offset;
-      });
-  for (auto checkpoint = first; checkpoint != last; ++checkpoint) {
-    auto &state = checkpoint->state;
+  const auto first = first_checkpoint_after(*index, run_start);
+  for (std::size_t i = first;
+       i < index->checkpoints.size() &&
+       index->checkpoints[i].source_byte_offset <= run_end;
+       ++i) {
+    auto &state = index->checkpoints[i].state;
     if (!state.pending_et_run ||
         state.pending_et_start_byte_offset != run_start)
       continue;
@@ -46,18 +56,12 @@ void cache_neutral_run_resolution(BidiWeakIndex *index,
                                   std::uint32_t run_start,
                                   std::uint32_t run_end,
                                   std::int8_t resolved_type) {
-  const auto first = std::upper_bound(
-      index->checkpoints.begin(), index->checkpoints.end(), run_start,
-      [](std::uint32_t offset, const BidiWeakCheckpoint &checkpoint) {
-        return offset < checkpoint.source_byte_offset;
-      });
-  const auto last = std::upper_bound(
-      first, index->checkpoints.end(), run_end,
-      [](std::uint32_t offset, const BidiWeakCheckpoint &checkpoint) {
-        return offset < checkpoint.source_byte_offset;
-      });
-  for (auto checkpoint = first; checkpoint != last; ++checkpoint) {
-    auto &state = checkpoint->state;
+  const auto first = first_checkpoint_after(*index, run_start);
+  for (std::size_t i = first;
+       i < index->checkpoints.size() &&
+       index->checkpoints[i].source_byte_offset <= run_end;
+       ++i) {
+    auto &state = index->checkpoints[i].state;
     if (state.pending_neutral_run &&
         state.pending_neutral_start_byte_offset == run_start) {
       state.pending_neutral_byte_end = run_end;
@@ -147,7 +151,8 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
     next.source_bytes_scanned += source_end - source_start;
 
     BidiWeakStepResult ignored;
-    const BidiWeakPassState state_before = state;
+    const detail::BidiN0WeakStateSnapshot state_before{
+        state.pending_et_start_byte_offset, state.pending_et_run};
     const bool had_pending_et = state.pending_et_run;
     const auto pending_et_start = state.pending_et_start_byte_offset;
     const bool pending_et_preceded_by_en = state.pending_et_preceded_by_en;
@@ -160,8 +165,8 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
       next.source_bytes_read += scanner.source_bytes_read();
       return fail_with_metrics(status);
     }
-    n0_builder.consume(codepoint, source_start, source_end, state_before, state,
-                       ignored);
+    n0_builder.consume(codepoint, source_start, source_end, state_before,
+                       state.pending_et_run, ignored);
     if (had_pending_et && !state.pending_et_run) {
       const auto resolved_type =
           pending_et_resolution_known
@@ -190,7 +195,8 @@ BidiExplicitWindowStatus build_source_index(const BidiParagraphSource &source,
   next.source_bytes_read += scanner.source_bytes_read();
 
   if (state.pending_et_run || state.pending_neutral_run) {
-    const BidiWeakPassState state_before = state;
+    const detail::BidiN0WeakStateSnapshot state_before{
+        state.pending_et_start_byte_offset, state.pending_et_run};
     const bool had_pending_et = state.pending_et_run;
     const auto pending_et_start = state.pending_et_start_byte_offset;
     BidiWeakStepResult final_step;

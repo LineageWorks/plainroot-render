@@ -102,11 +102,16 @@ BidiExplicitWindowStatus find_paragraph_level(std::string_view text,
 BidiExplicitWindowStatus process_explicit_codepoint(
     UChar32 codepoint, BidiExplicitState *state,
     ExplicitCodepointResult *result) {
+  return process_explicit_codepoint(u_charDirection(codepoint), state, result);
+}
+
+BidiExplicitWindowStatus process_explicit_codepoint(
+    UCharDirection original_type, BidiExplicitState *state,
+    ExplicitCodepointResult *result) {
   if (state == nullptr || result == nullptr || state->stack_size == 0 ||
       state->stack_size > state->stack.size())
     return BidiExplicitWindowStatus::invalid_request;
 
-  const auto original_type = u_charDirection(codepoint);
   if (original_type == U_BLOCK_SEPARATOR)
     return BidiExplicitWindowStatus::paragraph_separator;
   if (original_type == U_FIRST_STRONG_ISOLATE)

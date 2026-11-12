@@ -67,14 +67,17 @@ BidiExplicitWindowStatus process_bidi_weak_codepoint(
   if (state == nullptr || result == nullptr ||
       source_byte_end <= source_byte_offset)
     return BidiExplicitWindowStatus::invalid_request;
-  *result = BidiWeakStepResult{};
+  result->weak_patch_count = 0;
+  result->patch_count = 0;
+  result->weak_input_type = 0;
+  result->neutral_run_resolved = false;
 
   const auto original_type = u_charDirection(codepoint);
   if (is_isolate_type(original_type))
     return BidiExplicitWindowStatus::unsupported_isolates;
 
   const auto explicit_status = process_explicit_codepoint(
-      codepoint, &state->explicit_state, &result->explicit_result);
+      original_type, &state->explicit_state, &result->explicit_result);
   if (explicit_status != BidiExplicitWindowStatus::ok) return explicit_status;
   if (result->explicit_result.removed_from_implicit) return explicit_status;
   if (result->explicit_result.level != state->explicit_state.stack[0].level)
@@ -179,7 +182,10 @@ void finish_bidi_weak_pass(std::uint32_t paragraph_byte_length,
                            BidiWeakPassState *state,
                            BidiWeakStepResult *result) {
   if (state == nullptr || result == nullptr) return;
-  *result = BidiWeakStepResult{};
+  result->weak_patch_count = 0;
+  result->patch_count = 0;
+  result->weak_input_type = 0;
+  result->neutral_run_resolved = false;
   if (state->pending_separator) {
     const auto resolved = static_cast<std::int8_t>(U_OTHER_NEUTRAL);
     state->previous_resolved_type = resolved;

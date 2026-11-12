@@ -7,8 +7,11 @@
 #include <memory>
 
 namespace plainroot::render::prototype::detail {
-struct BidiWeakPassState;
 struct BidiWeakStepResult;
+struct BidiN0WeakStateSnapshot final {
+  std::uint32_t pending_et_start_byte_offset;
+  bool pending_et_run;
+};
 } // namespace plainroot::render::prototype::detail
 
 namespace plainroot::render::prototype::source_impl {
@@ -26,10 +29,10 @@ public:
 
   void consume(std::uint32_t codepoint, std::uint32_t source_byte_start,
                std::uint32_t source_byte_end,
-               const detail::BidiWeakPassState &state_before,
-               const detail::BidiWeakPassState &state_after,
+               detail::BidiN0WeakStateSnapshot state_before,
+               bool pending_et_after,
                const detail::BidiWeakStepResult &step);
-  void finish_pending(const detail::BidiWeakPassState &state_before,
+  void finish_pending(detail::BidiN0WeakStateSnapshot state_before,
                       const detail::BidiWeakStepResult &step);
   void finish(BidiWeakIndex *index);
 

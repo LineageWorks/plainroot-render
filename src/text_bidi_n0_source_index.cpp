@@ -43,6 +43,24 @@ UChar32 normalized_close(UChar32 codepoint) {
   return codepoint == 0x232A ? 0x3009 : codepoint;
 }
 
+UBidiPairedBracketType paired_bracket_type(UChar32 codepoint) {
+  switch (codepoint) {
+  case U'(':
+  case U'[':
+  case U'{':
+    return U_BPT_OPEN;
+  case U')':
+  case U']':
+  case U'}':
+    return U_BPT_CLOSE;
+  default:
+    if (codepoint <= 0x7f)
+      return U_BPT_NONE;
+    return static_cast<UBidiPairedBracketType>(u_getIntPropertyValue(
+        codepoint, UCHAR_BIDI_PAIRED_BRACKET_TYPE));
+  }
+}
+
 std::uint8_t strong_mask(std::int8_t type) {
   if (type == U_LEFT_TO_RIGHT)
     return kLeftMask;
@@ -169,14 +187,14 @@ struct BidiN0SourceBuilder::Impl final {
   }
 
   void consume(std::uint32_t codepoint, std::uint32_t byte_start,
-               const detail::BidiWeakPassState &state_before,
-               const detail::BidiWeakPassState &state_after,
+               detail::BidiN0WeakStateSnapshot state_before,
+               bool pending_et_after,
                const detail::BidiWeakStepResult &step) {
     if (disabled)
       return;
 
     std::uint32_t et_count = pending_et_codepoint_count;
-    if (state_before.pending_et_run && !state_after.pending_et_run)
+    if (state_before.pending_et_run && !pending_et_after)
       pending_et_codepoint_count = 0;
 
     for (std::uint8_t i = 0; i < step.weak_patch_count; ++i) {
@@ -191,7 +209,7 @@ struct BidiN0SourceBuilder::Impl final {
     }
 
     if (step.weak_input_type == U_EUROPEAN_NUMBER_TERMINATOR &&
-        state_after.pending_et_run) {
+        pending_et_after) {
       if (!state_before.pending_et_run)
         pending_et_codepoint_count = 0;
       ++pending_et_codepoint_count;
@@ -203,8 +221,7 @@ struct BidiN0SourceBuilder::Impl final {
       return;
 
     const auto bracket_type =
-        static_cast<UBidiPairedBracketType>(u_getIntPropertyValue(
-            static_cast<UChar32>(codepoint), UCHAR_BIDI_PAIRED_BRACKET_TYPE));
+        paired_bracket_type(static_cast<UChar32>(codepoint));
     if (bracket_type == U_BPT_OPEN) {
       if (open_stack_size == open_stack.size()) {
         disable(BidiWeakN0IndexStatus::bracket_stack_limit_reached);
@@ -251,7 +268,7 @@ struct BidiN0SourceBuilder::Impl final {
     open_stack_size = matching;
   }
 
-  void finish_pending(const detail::BidiWeakPassState &state_before,
+  void finish_pending(detail::BidiN0WeakStateSnapshot state_before,
                       const detail::BidiWeakStepResult &step) {
     if (disabled)
       return;
@@ -386,14 +403,15 @@ BidiN0SourceBuilder::operator=(BidiN0SourceBuilder &&) noexcept = default;
 void BidiN0SourceBuilder::consume(std::uint32_t codepoint,
                                   std::uint32_t source_byte_start,
                                   std::uint32_t,
-                                  const detail::BidiWeakPassState &state_before,
-                                  const detail::BidiWeakPassState &state_after,
+                                  detail::BidiN0WeakStateSnapshot state_before,
+                                  bool pending_et_after,
                                   const detail::BidiWeakStepResult &step) {
-  impl_->consume(codepoint, source_byte_start, state_before, state_after, step);
+  impl_->consume(codepoint, source_byte_start, state_before, pending_et_after,
+                 step);
 }
 
 void BidiN0SourceBuilder::finish_pending(
-    const detail::BidiWeakPassState &state_before,
+    detail::BidiN0WeakStateSnapshot state_before,
     const detail::BidiWeakStepResult &step) {
   impl_->finish_pending(state_before, step);
 }
