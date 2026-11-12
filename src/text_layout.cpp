@@ -390,7 +390,9 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     uint32_t shaping_context_item_offset,
     bool resolve_bidi_from_complete_context = false,
     uint32_t paragraph_direction =
-        PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO) {
+        PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
+    bool shaping_context_prevalidated = false,
+    bool bidi_direction_pre_resolved = false) {
   if (context == nullptr || context->fonts.empty() || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
@@ -399,11 +401,12 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
        (shaping_context_utf8_length != 0 ||
         shaping_context_item_offset != 0)) ||
       (shaping_context_utf8 != nullptr &&
-       (!valid_shaping_context(
-            shaping_context_utf8, shaping_context_utf8_length,
-            resolve_bidi_from_complete_context
-                ? PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1
-                : PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1) ||
+       ((!shaping_context_prevalidated &&
+         !valid_shaping_context(
+             shaping_context_utf8, shaping_context_utf8_length,
+             resolve_bidi_from_complete_context
+                 ? PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1
+                 : PLAINROOT_RENDER_TEXT_SHAPING_CONTEXT_MAX_BYTES_V1)) ||
         shaping_context_item_offset > shaping_context_utf8_length ||
         options->utf8_length > shaping_context_utf8_length -
                                    shaping_context_item_offset ||
@@ -498,10 +501,20 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
                            ? FRIBIDI_PAR_RTL
                            : FRIBIDI_PAR_LTR;
     }
-    if (fribidi_log2vis(paragraph_logical.data(), count, &base_direction,
-                        nullptr, paragraph_logical_to_visual.data(), nullptr,
-                        paragraph_levels.data()) == 0)
+    if (bidi_direction_pre_resolved) {
+      const bool rtl = options->direction == PLAINROOT_RENDER_TEXT_RTL;
+      base_direction = rtl ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
+      for (FriBidiStrIndex index = 0; index < count; ++index) {
+        paragraph_logical_to_visual[static_cast<size_t>(index)] =
+            rtl ? count - index - 1 : index;
+        paragraph_levels[static_cast<size_t>(index)] = rtl ? 1 : 0;
+      }
+    } else if (fribidi_log2vis(
+                   paragraph_logical.data(), count, &base_direction, nullptr,
+                   paragraph_logical_to_visual.data(), nullptr,
+                   paragraph_levels.data()) == 0) {
       return nullptr;
+    }
 
     const uint32_t resolved_direction = base_direction == FRIBIDI_PAR_RTL
                                             ? PLAINROOT_RENDER_TEXT_RTL
@@ -1012,6 +1025,18 @@ plainroot_render_text_layout* create_layout_with_shaping_context(
   return create_text_layout_with_context_v1(
       context, options, shaping_context_utf8, shaping_context_utf8_length,
       shaping_context_item_offset);
+}
+
+plainroot_render_text_layout* create_layout_with_source_bidi_run(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v1* options,
+    const char* shaping_context_utf8,
+    std::uint32_t shaping_context_utf8_length,
+    std::uint32_t shaping_context_item_offset) {
+  return create_text_layout_with_context_v1(
+      context, options, shaping_context_utf8, shaping_context_utf8_length,
+      shaping_context_item_offset, false,
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, true, true);
 }
 
 bool apply_text_layout_typography(

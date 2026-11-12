@@ -150,7 +150,8 @@ plainroot_render_text_bidi_source_analysis_v1* make_analysis(Source* source) {
 
 void check_full_fallback_source_layout(plainroot_render_text_context *context,
                                        const std::string &paragraph,
-                                       const char *description) {
+                                       const char *description,
+                                       std::size_t minimum_visual_run_count = 0) {
   Source source{paragraph};
   Analysis analysis(make_analysis(&source));
   check(analysis != nullptr, "creates bounded full-fallback analysis");
@@ -178,6 +179,9 @@ void check_full_fallback_source_layout(plainroot_render_text_context *context,
     return;
   auto runs = get_runs(window.get());
   check(!runs.empty(), "full fallback returns visual directional runs");
+  if (minimum_visual_run_count != 0)
+    check(runs.size() >= minimum_visual_run_count,
+          "full fallback preserves the requested directional run count");
 
   auto ordered_ranges = runs;
   std::sort(ordered_ranges.begin(), ordered_ranges.end(),
@@ -440,6 +444,19 @@ int main() {
       std::string("left ") + "\xe2\x81\xa7" + "(אבג 123)" + "\xe2\x81\xa9" +
           " right",
       "resolves isolate-local brackets using the bounded full fallback");
+
+  std::string many_direction_runs;
+  many_direction_runs.reserve(6149);
+  const std::string mixed_script_block =
+      "abcdefghijklmnop" "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7"
+      "\xd8\xa8\xd9\x83\xd9\x85";
+  for (std::size_t index = 0; index < 192; ++index)
+    many_direction_runs += mixed_script_block;
+  many_direction_runs += "12345";
+  check_full_fallback_source_layout(
+      context.get(), many_direction_runs,
+      "shapes a window with hundreds of alternating resolved source runs",
+      385);
 
   return failures == 0 ? 0 : 1;
 }

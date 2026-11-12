@@ -229,7 +229,7 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
           : 0;
       std::unique_ptr<plainroot_render_text_layout,
                       decltype(&plainroot_render_text_layout_destroy)> shaped(
-          plainroot::render::detail::create_layout_with_shaping_context(
+          plainroot::render::detail::create_layout_with_source_bidi_run(
               &weighted, &run_options,
               options->shaping_context_utf8,
               options->shaping_context_utf8_length,

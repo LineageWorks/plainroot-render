@@ -13,6 +13,15 @@ plainroot_render_text_layout* create_layout_with_shaping_context(
     std::uint32_t shaping_context_utf8_length,
     std::uint32_t shaping_context_item_offset);
 
+/* The source-window API validates the full context and resolved run metadata
+ * before it calls this helper. Keep this fast path private to that caller. */
+plainroot_render_text_layout* create_layout_with_source_bidi_run(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_layout_options_v1* options,
+    const char* shaping_context_utf8,
+    std::uint32_t shaping_context_utf8_length,
+    std::uint32_t shaping_context_item_offset);
+
 bool apply_text_layout_typography(
     plainroot_render_text_layout* layout,
     const plainroot_render_text_layout_options_v2* options);
