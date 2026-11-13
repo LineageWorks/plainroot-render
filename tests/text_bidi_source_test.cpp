@@ -717,10 +717,11 @@ void streamed_n0_indexes_long_bracket_context_with_bounded_storage() {
 void streamed_n0_reports_its_bracket_pair_cap() {
   constexpr std::size_t pair_count =
       plainroot::render::prototype::kBidiWeakN0MaximumBracketPairs + 1;
+  const std::string strong_pair = std::string("(") + utf8(u"\u05d0") + ")";
   std::string paragraph;
-  paragraph.reserve(pair_count * 2);
+  paragraph.reserve(pair_count * strong_pair.size());
   for (std::size_t i = 0; i < pair_count; ++i)
-    paragraph += "()";
+    paragraph += strong_pair;
   GeneratedSource storage{paragraph, 0, 8191};
   const auto source = make_source(
       &storage, static_cast<std::uint32_t>(paragraph.size()), 0x2b02);
