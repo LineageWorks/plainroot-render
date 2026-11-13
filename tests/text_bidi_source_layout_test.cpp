@@ -608,6 +608,132 @@ int main() {
     }
   }
 
+  const std::string stray_pdf_paragraph =
+      std::string("אבג") + "\xe2\x80\xac" + " abc";
+  Source stray_pdf_source{stray_pdf_paragraph};
+  Analysis stray_pdf_analysis(make_analysis(&stray_pdf_source));
+  check(stray_pdf_analysis != nullptr,
+        "creates source analysis for an unmatched PDF control");
+  if (stray_pdf_analysis != nullptr) {
+    plainroot_render_text_bidi_source_metrics_v1 stray_pdf_metrics{};
+    stray_pdf_metrics.struct_size = sizeof(stray_pdf_metrics);
+    check(plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+              stray_pdf_analysis.get(), &stray_pdf_metrics) != 0 &&
+              stray_pdf_metrics.status ==
+                  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK,
+          "analyzes a paragraph containing an unmatched PDF control");
+    Window stray_pdf_window(
+        plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+            stray_pdf_analysis.get(), stray_pdf_source.identity,
+            stray_pdf_source.revision, 0, stray_pdf_paragraph.size()));
+    check(stray_pdf_window != nullptr,
+          "resolves the unmatched-PDF source window");
+    if (stray_pdf_window != nullptr) {
+      auto stray_pdf_runs = get_runs(stray_pdf_window.get());
+      auto logical_runs = stray_pdf_runs;
+      std::sort(logical_runs.begin(), logical_runs.end(),
+                [](const auto& left, const auto& right) {
+                  return left.byte_start < right.byte_start;
+                });
+      std::uint64_t covered = 0;
+      for (const auto& run : logical_runs) {
+        check(run.byte_start == covered && run.byte_end > run.byte_start,
+              "source runs cover formatting-control bytes without gaps");
+        covered = run.byte_end;
+      }
+      check(covered == stray_pdf_paragraph.size(),
+            "source runs cover the complete unmatched-PDF paragraph");
+
+      auto pdf_options = source_layout_options;
+      pdf_options.base.base.utf8 = stray_pdf_paragraph.data();
+      pdf_options.base.base.utf8_length =
+          static_cast<std::uint32_t>(stray_pdf_paragraph.size());
+      pdf_options.base.base.direction = PLAINROOT_RENDER_TEXT_RTL;
+      pdf_options.visual_runs = stray_pdf_runs.data();
+      pdf_options.visual_run_count = stray_pdf_runs.size();
+      pdf_options.shaping_context_utf8 = stray_pdf_paragraph.data();
+      pdf_options.shaping_context_utf8_length =
+          static_cast<std::uint32_t>(stray_pdf_paragraph.size());
+      Layout pdf_composed(
+          plainroot_render_text_layout_create_bidi_source_window_v1(
+              context.get(), &pdf_options));
+      check(pdf_composed != nullptr,
+            "shapes source-resolved runs containing an unmatched PDF");
+      if (pdf_composed != nullptr) {
+        auto pdf_reference_options = pdf_options.base;
+        Layout pdf_reference(plainroot_render_text_layout_create_v2(
+            context.get(), &pdf_reference_options));
+        check(pdf_reference != nullptr,
+              "creates the unmatched-PDF reference layout");
+        if (pdf_reference != nullptr) {
+          plainroot_render_text_metrics_v1 pdf_composed_metrics{};
+          pdf_composed_metrics.struct_size = sizeof(pdf_composed_metrics);
+          plainroot_render_text_metrics_v1 pdf_reference_metrics{};
+          pdf_reference_metrics.struct_size = sizeof(pdf_reference_metrics);
+          check(plainroot_render_text_layout_metrics_v1(
+                    pdf_composed.get(), &pdf_composed_metrics) != 0 &&
+                    plainroot_render_text_layout_metrics_v1(
+                        pdf_reference.get(), &pdf_reference_metrics) != 0 &&
+                    std::abs(pdf_composed_metrics.advance_x -
+                             pdf_reference_metrics.advance_x) < 0.05F,
+                "source layout preserves advance around an unmatched PDF");
+          const auto pdf_composed_carets = get_carets(pdf_composed.get());
+          const auto pdf_reference_carets = get_carets(pdf_reference.get());
+          check(pdf_composed_carets.size() == pdf_reference_carets.size(),
+                "source layout preserves carets around an unmatched PDF");
+          if (pdf_composed_carets.size() == pdf_reference_carets.size()) {
+            for (std::size_t index = 0; index < pdf_composed_carets.size();
+                 ++index) {
+              check(std::get<0>(pdf_composed_carets[index]) ==
+                            std::get<0>(pdf_reference_carets[index]) &&
+                        std::get<1>(pdf_composed_carets[index]) ==
+                            std::get<1>(pdf_reference_carets[index]) &&
+                        std::abs(std::get<2>(pdf_composed_carets[index]) -
+                                 std::get<2>(pdf_reference_carets[index])) <
+                            0.05F,
+                    "source layout preserves caret positions around PDF");
+            }
+          }
+        }
+      }
+    }
+  }
+
+  std::string large_pdf_paragraph(300 * 1024, 'a');
+  large_pdf_paragraph += "\xd7\x90\xd7\x91\xd7\x92";
+  const std::uint64_t large_pdf_offset = large_pdf_paragraph.size() - 4;
+  large_pdf_paragraph += "\xe2\x80\xac" "tail";
+  large_pdf_paragraph.append(300 * 1024, 'b');
+  Source large_pdf_source{large_pdf_paragraph};
+  large_pdf_source.max_read = 64 * 1024;
+  Analysis large_pdf_analysis(make_analysis(&large_pdf_source));
+  check(large_pdf_analysis != nullptr,
+        "creates streaming analysis for a large paragraph with PDF");
+  if (large_pdf_analysis != nullptr) {
+    Window large_pdf_window(
+        plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+            large_pdf_analysis.get(), large_pdf_source.identity,
+            large_pdf_source.revision, large_pdf_offset, 14));
+    check(large_pdf_window != nullptr,
+          "resolves a window through a PDF in a large paragraph");
+    if (large_pdf_window != nullptr) {
+      auto large_pdf_runs = get_runs(large_pdf_window.get());
+      auto logical_runs = large_pdf_runs;
+      std::sort(logical_runs.begin(), logical_runs.end(),
+                [](const auto& left, const auto& right) {
+                  return left.byte_start < right.byte_start;
+                });
+      std::uint64_t covered = large_pdf_offset;
+      for (const auto& run : logical_runs) {
+        check(run.byte_start == covered && run.byte_end > run.byte_start,
+              "large source runs retain the PDF byte without a gap");
+        covered = run.byte_end;
+      }
+      check(covered == large_pdf_offset + 14,
+            "large source runs cover the requested PDF window");
+    }
+  }
+
   check_full_fallback_source_layout(
       context.get(),
       std::string("left ") + "\xe2\x81\xa8" + "אבג (123)" + "\xe2\x81\xa9" +

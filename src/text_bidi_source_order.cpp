@@ -64,17 +64,20 @@ bool build_bidi_source_visual_runs(
     std::vector<std::uint8_t> levels;
     levels.reserve(window.items.size());
     std::uint64_t previous_byte_end = 0;
+    bool have_previous_item = false;
     for (const auto &item : window.items) {
       const auto item_byte_end =
           static_cast<std::uint64_t>(item.source_byte_offset) +
           utf8_length(item.codepoint);
       if (item.resolved_level > 125 || utf8_length(item.codepoint) == 0 ||
           item.source_byte_offset >= paragraph_byte_length ||
-          item.source_byte_offset < previous_byte_end ||
+          (have_previous_item &&
+           item.source_byte_offset != previous_byte_end) ||
           item_byte_end > paragraph_byte_length)
         return false;
       levels.push_back(item.resolved_level);
       previous_byte_end = item_byte_end;
+      have_previous_item = true;
     }
     if (!apply_l1_resets(window, paragraph_byte_length, &levels))
       return false;
@@ -84,17 +87,35 @@ bool build_bidi_source_visual_runs(
     for (std::size_t index = 0; index < window.items.size(); ++index) {
       const auto &item = window.items[index];
       const auto byte_length = utf8_length(item.codepoint);
-      if (item.removed_from_implicit)
-        continue;
       const std::uint32_t byte_end = item.source_byte_offset + byte_length;
       if (byte_end > paragraph_byte_length)
         return false;
-      if (!logical_runs.empty() && logical_runs.back().level == levels[index]) {
+      if (item.removed_from_implicit)
+        continue;
+      if (!logical_runs.empty() &&
+          logical_runs.back().level == levels[index]) {
+        /* X9-removed controls do not affect run levels. Extending to the next
+         * retained item also keeps their source bytes inside the run range. */
         logical_runs.back().byte_end = byte_end;
       } else {
+        const auto run_start = logical_runs.empty()
+                                   ? window.items.front().source_byte_offset
+                                   : logical_runs.back().byte_end;
         logical_runs.push_back(
-            {item.source_byte_offset, byte_end, levels[index]});
+            {run_start, byte_end, levels[index]});
       }
+    }
+
+    if (logical_runs.empty()) {
+      if (window.items.empty())
+        return false;
+      logical_runs.push_back({window.items.front().source_byte_offset,
+                              static_cast<std::uint32_t>(previous_byte_end),
+                              window.paragraph_level});
+    } else {
+      /* Controls after the final retained item are part of its source range. */
+      logical_runs.back().byte_end =
+          static_cast<std::uint32_t>(previous_byte_end);
     }
 
     std::vector<std::size_t> order(logical_runs.size());
