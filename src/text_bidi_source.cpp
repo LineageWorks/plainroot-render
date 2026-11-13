@@ -165,4 +165,53 @@ BidiExplicitWindowStatus BidiUtf8Scanner::next(std::uint32_t *byte_start,
   return BidiExplicitWindowStatus::ok;
 }
 
+BidiExplicitWindowStatus BidiUtf8Scanner::consume_ascii_digits(
+    std::uint32_t maximum_bytes, std::uint32_t *bytes_consumed) {
+  return consume_ascii_run(AsciiRunKind::digits, maximum_bytes,
+                           bytes_consumed);
+}
+
+BidiExplicitWindowStatus BidiUtf8Scanner::consume_ascii_paragraph_neutrals(
+    std::uint32_t maximum_bytes, std::uint32_t *bytes_consumed) {
+  return consume_ascii_run(AsciiRunKind::paragraph_neutrals, maximum_bytes,
+                           bytes_consumed);
+}
+
+BidiExplicitWindowStatus BidiUtf8Scanner::consume_ascii_run(
+    AsciiRunKind kind, std::uint32_t maximum_bytes,
+    std::uint32_t *bytes_consumed) {
+  if (bytes_consumed == nullptr)
+    return BidiExplicitWindowStatus::invalid_request;
+  *bytes_consumed = 0;
+
+  while (*bytes_consumed < maximum_bytes) {
+    if (cursor_ == buffer_size_) {
+      if (eof_)
+        break;
+      const auto status = refill();
+      if (status != BidiExplicitWindowStatus::ok)
+        return status;
+      if (cursor_ == buffer_size_)
+        break;
+    }
+
+    const auto byte = static_cast<unsigned char>(buffer_[cursor_]);
+    bool accepted = false;
+    if (kind == AsciiRunKind::digits) {
+      accepted = byte >= '0' && byte <= '9';
+    } else {
+      const bool printable_ascii = byte >= 0x20 && byte <= 0x7e;
+      const bool ascii_letter = (byte >= 'A' && byte <= 'Z') ||
+                                (byte >= 'a' && byte <= 'z');
+      accepted = printable_ascii && !ascii_letter;
+    }
+    if (!accepted)
+      break;
+
+    ++cursor_;
+    ++*bytes_consumed;
+  }
+  return BidiExplicitWindowStatus::ok;
+}
+
 } // namespace plainroot::render::prototype::detail

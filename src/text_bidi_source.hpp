@@ -39,10 +39,20 @@ public:
   BidiExplicitWindowStatus next(std::uint32_t *byte_start,
                                 std::uint32_t *byte_end,
                                 std::uint32_t *codepoint, bool *has_value);
+  BidiExplicitWindowStatus consume_ascii_digits(std::uint32_t maximum_bytes,
+                                               std::uint32_t *bytes_consumed);
+  BidiExplicitWindowStatus
+  consume_ascii_paragraph_neutrals(std::uint32_t maximum_bytes,
+                                   std::uint32_t *bytes_consumed);
   std::uint64_t source_bytes_read() const { return source_bytes_read_; }
 
 private:
+  enum class AsciiRunKind { digits, paragraph_neutrals };
+
   BidiExplicitWindowStatus refill();
+  BidiExplicitWindowStatus consume_ascii_run(AsciiRunKind kind,
+                                             std::uint32_t maximum_bytes,
+                                             std::uint32_t *bytes_consumed);
 
   static constexpr std::size_t kReadChunkBytes = 64 * 1024;
   const BidiParagraphSource &source_;

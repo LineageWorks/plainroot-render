@@ -1,3 +1,4 @@
+#include "text_bidi_source.hpp"
 #include "text_bidi_weak_window.hpp"
 
 #include <plainroot/render/text.h>
@@ -27,6 +28,7 @@ using plainroot::render::prototype::build_bidi_weak_index;
 using plainroot::render::prototype::resolve_bidi_weak_types_window;
 using plainroot::render::prototype::detail::BidiParagraphSource;
 using plainroot::render::prototype::detail::BidiSourceReadStatus;
+using plainroot::render::prototype::detail::BidiUtf8Scanner;
 
 int failures = 0;
 
@@ -343,6 +345,70 @@ void streamed_bidi_index_batches_stable_ascii_number_runs() {
             "batched N0 counts preserve both paired bracket directions");
     }
   }
+}
+
+void streamed_bidi_auto_direction_skips_ascii_neutral_prefix() {
+  constexpr std::uint32_t neutral_count =
+      3 * plainroot::render::prototype::kBidiWeakCheckpointStrideBytes + 11;
+  const std::string paragraph = std::string(neutral_count, '7') + "_A";
+  GeneratedSource storage{paragraph, 0, 997};
+  const auto source = make_source(&storage,
+                                 static_cast<std::uint32_t>(paragraph.size()),
+                                 0x2c18);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(
+            source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, &index) ==
+            BidiExplicitWindowStatus::ok,
+        "automatic paragraph direction scans a long neutral ASCII prefix");
+  check(index.status == BidiExplicitWindowStatus::ok &&
+            index.paragraph_level == 0,
+        "ASCII European numbers and punctuation preserve first strong LTR");
+  check(index.source_bytes_scanned == 2 * paragraph.size(),
+        "automatic direction and indexed bidi passes account for each scan");
+}
+
+void bidi_source_scanner_consumes_bounded_ascii_runs() {
+  constexpr std::uint32_t digit_count = 2 * 64 * 1024 + 17;
+  const std::string paragraph = std::string(digit_count, '7') + "!A \t\n";
+  GeneratedSource storage{paragraph, 0, 997};
+  const auto source = make_source(&storage,
+                                 static_cast<std::uint32_t>(paragraph.size()),
+                                 0x2c20);
+  BidiUtf8Scanner scanner(source);
+  check(scanner.seek(0) == BidiExplicitWindowStatus::ok,
+        "ASCII run scanner seeks to the source start");
+
+  std::uint32_t consumed = 0;
+  check(scanner.consume_ascii_digits(digit_count + 10, &consumed) ==
+                BidiExplicitWindowStatus::ok &&
+            consumed == digit_count,
+        "ASCII digit scan crosses scanner buffers and short source reads");
+
+  consumed = 0;
+  check(scanner.consume_ascii_paragraph_neutrals(10, &consumed) ==
+                BidiExplicitWindowStatus::ok &&
+            consumed == 1,
+        "paragraph-neutral scan stops before the first ASCII strong letter");
+
+  std::uint32_t byte_start = 0;
+  std::uint32_t byte_end = 0;
+  std::uint32_t codepoint = 0;
+  bool has_value = false;
+  check(scanner.next(&byte_start, &byte_end, &codepoint, &has_value) ==
+                BidiExplicitWindowStatus::ok &&
+            has_value && codepoint == 'A',
+        "ASCII run scanning leaves the first strong character unconsumed");
+
+  consumed = 0;
+  check(scanner.consume_ascii_paragraph_neutrals(10, &consumed) ==
+                BidiExplicitWindowStatus::ok &&
+            consumed == 1,
+        "paragraph-neutral scan accepts printable punctuation and space");
+  check(scanner.next(&byte_start, &byte_end, &codepoint, &has_value) ==
+                BidiExplicitWindowStatus::ok &&
+            has_value && codepoint == '\t',
+        "ASCII control whitespace is left to the Unicode bidi path");
 }
 
 void implicit_levels_match_icu_for_supported_mixed_paragraphs() {
@@ -696,6 +762,8 @@ int main() {
   streamed_bidi_source_handles_boundaries_staleness_and_failures();
   streamed_bidi_source_matches_borrowed_memory_results();
   streamed_bidi_index_batches_stable_ascii_number_runs();
+  streamed_bidi_auto_direction_skips_ascii_neutral_prefix();
+  bidi_source_scanner_consumes_bounded_ascii_runs();
   implicit_levels_match_icu_for_supported_mixed_paragraphs();
   streamed_bidi_checkpoint_levels_match_icu_across_long_mixed_text();
   streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();

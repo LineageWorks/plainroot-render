@@ -217,6 +217,19 @@ struct BidiWeakSourceIndexBuilder::Impl final {
 
   BidiExplicitWindowStatus advance_direction(std::uint32_t *processed) {
     while (*processed < source_budget && !direction_complete) {
+      std::uint32_t neutral_bytes = 0;
+      status = direction_scanner->consume_ascii_paragraph_neutrals(
+          source_budget - *processed, &neutral_bytes);
+      collect_scanner_reads(direction_scanner, &direction_reads_collected);
+      if (neutral_bytes != 0) {
+        next.source_bytes_scanned += neutral_bytes;
+        *processed += neutral_bytes;
+      }
+      if (status != BidiExplicitWindowStatus::ok)
+        return status;
+      if (neutral_bytes != 0)
+        continue;
+
       std::uint32_t byte_start = 0;
       std::uint32_t byte_end = 0;
       std::uint32_t codepoint = 0;
@@ -406,40 +419,21 @@ struct BidiWeakSourceIndexBuilder::Impl final {
           }
         }
         if (found_current_patch) {
-          std::uint32_t run_end = source_end;
-          std::uint32_t run_codepoint_count = 0;
-          while (*processed < source_budget) {
-            std::uint32_t next_start = 0;
-            std::uint32_t next_end = 0;
-            std::uint32_t next_codepoint = 0;
-            bool next_has_value = false;
-            status = index_scanner->next(&next_start, &next_end,
-                                         &next_codepoint, &next_has_value);
-            collect_scanner_reads(index_scanner, &index_reads_collected);
-            if (status != BidiExplicitWindowStatus::ok)
-              break;
-            if (!next_has_value)
-              break;
-            if (next_codepoint < '0' || next_codepoint > '9') {
-              pending_index_source_start = next_start;
-              pending_index_source_end = next_end;
-              pending_index_codepoint = next_codepoint;
-              has_pending_index_codepoint = true;
-              break;
-            }
-
-            checkpoint_before(next_start);
-            const std::uint32_t next_byte_count = next_end - next_start;
-            offset = next_end;
-            next.source_bytes_scanned += next_byte_count;
-            *processed += next_byte_count;
-            ++run_codepoint_count;
-            run_end = next_end;
-          }
-          if (run_codepoint_count != 0)
+          std::uint32_t run_byte_count = 0;
+          status = index_scanner->consume_ascii_digits(
+              source_budget - *processed, &run_byte_count);
+          collect_scanner_reads(index_scanner, &index_reads_collected);
+          if (run_byte_count != 0) {
+            const std::uint32_t run_end = source_end + run_byte_count;
+            while (next_checkpoint_offset < run_end &&
+                   next_checkpoint_offset < source.byte_length)
+              checkpoint_before(next_checkpoint_offset);
+            offset = run_end;
+            next.source_bytes_scanned += run_byte_count;
+            *processed += run_byte_count;
             n0_builder->consume_strong_run(
-                source_end, run_end, repeated_resolved_type,
-                run_codepoint_count);
+                source_end, run_end, repeated_resolved_type, run_byte_count);
+          }
           if (status != BidiExplicitWindowStatus::ok)
             return status;
           continue;
