@@ -763,5 +763,51 @@ int main() {
       "shapes a window with hundreds of alternating resolved source runs",
       385);
 
+  constexpr std::size_t kNeutralBracketPairCount = 256 * 1024 + 1;
+  std::string neutral_bracket_pairs;
+  neutral_bracket_pairs.reserve(kNeutralBracketPairCount * 2);
+  for (std::size_t index = 0; index < kNeutralBracketPairCount; ++index)
+    neutral_bracket_pairs += "()";
+  Source neutral_pair_source{neutral_bracket_pairs};
+  neutral_pair_source.max_read = 64 * 1024;
+  Analysis neutral_pair_analysis(make_analysis(&neutral_pair_source));
+  check(neutral_pair_analysis != nullptr,
+        "creates analysis for a large paragraph with many neutral pairs");
+  if (neutral_pair_analysis != nullptr) {
+    plainroot_render_text_bidi_source_metrics_v1 neutral_pair_metrics{};
+    neutral_pair_metrics.struct_size = sizeof(neutral_pair_metrics);
+    check(plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+              neutral_pair_analysis.get(), &neutral_pair_metrics) != 0 &&
+              neutral_pair_metrics.status ==
+                  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK &&
+              neutral_pair_metrics.n0_status ==
+                  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE &&
+              neutral_pair_metrics.source_bytes_scanned >=
+                  neutral_bracket_pairs.size() &&
+              neutral_pair_metrics.retained_index_capacity_bytes < 128 * 1024,
+          "keeps N0 complete with bounded index space for neutral pairs");
+
+    const auto window_start = static_cast<std::uint32_t>(
+        neutral_bracket_pairs.size() - 8);
+    Window neutral_pair_window(
+        plainroot_render_text_bidi_source_analysis_resolve_window_v1(
+            neutral_pair_analysis.get(), neutral_pair_source.identity,
+            neutral_pair_source.revision, window_start, 8));
+    check(neutral_pair_window != nullptr,
+          "resolves a bounded window in the large neutral-pair paragraph");
+    if (neutral_pair_window != nullptr) {
+      auto neutral_pair_runs = get_runs(neutral_pair_window.get());
+      std::uint64_t covered = window_start;
+      for (const auto &run : neutral_pair_runs) {
+        check(run.byte_start == covered && run.byte_end > run.byte_start &&
+                  run.resolved_level == 0,
+              "neutral bracket window remains one LTR directional run");
+        covered = run.byte_end;
+      }
+      check(covered == window_start + 8,
+            "neutral bracket runs cover the requested source bytes");
+    }
+  }
+
   return failures == 0 ? 0 : 1;
 }

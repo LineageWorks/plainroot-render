@@ -269,6 +269,14 @@ struct BidiN0SourceBuilder::Impl final {
       enclosed |= kLeftMask;
     if (prefix_right > open.prefix_right)
       enclosed |= kRightMask;
+    /* N0 leaves a pair unchanged when its contents contain no strong type.
+     * The surrounding neutral-resolution pass handles both brackets in that
+     * case, so retaining every such pair only grows the index without
+     * changing the result. This matters for long punctuation-heavy lines. */
+    if (enclosed == 0) {
+      open_stack_size = matching;
+      return;
+    }
     pairs.push_back({open.byte_offset, byte_start,
                      open.preceding_raw_strong_offset, enclosed,
                      open.preceding_raw_strong_type,
