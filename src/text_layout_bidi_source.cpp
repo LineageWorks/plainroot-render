@@ -7,7 +7,10 @@
 #include <unicode/utext.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cstdint>
 #include <limits>
@@ -18,6 +21,18 @@
 #include <vector>
 
 namespace {
+
+using ProfileClock = std::chrono::steady_clock;
+
+bool bidi_source_profile_enabled() noexcept {
+  const char* value = std::getenv("PLAINROOT_PROFILE_RENDER");
+  return value != nullptr && value[0] != '\0' && value[0] != '0';
+}
+
+double profile_elapsed_ms(ProfileClock::time_point start,
+                          ProfileClock::time_point end) noexcept {
+  return std::chrono::duration<double, std::milli>(end - start).count();
+}
 
 struct UTextCloser final {
   void operator()(UText* text) const noexcept {
@@ -105,6 +120,8 @@ plainroot_render_text_layout*
 plainroot_render_text_layout_create_bidi_source_window_v1(
     const plainroot_render_text_context* context,
     const plainroot_render_text_bidi_source_layout_options_v1* options) {
+  const bool profile = bidi_source_profile_enabled();
+  const auto profile_started = ProfileClock::now();
   try {
     if (context == nullptr || context->fonts.empty() || options == nullptr ||
         options->struct_size != sizeof(*options) ||
@@ -130,6 +147,8 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
         !std::isfinite(options->base.line_height) ||
         options->base.line_height < 0.0F || options->base.line_height > 16384.0F)
       return nullptr;
+
+    const auto context_validated_at = ProfileClock::now();
 
     const char* utf8 = options->base.base.utf8;
     const std::size_t utf8_length = options->base.base.utf8_length;
@@ -179,6 +198,8 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
     }
     if (expected_start != utf8_length) return nullptr;
 
+    const auto runs_validated_at = ProfileClock::now();
+
     std::vector<std::uint32_t> graphemes;
     if (!grapheme_boundaries(std::string_view(utf8, utf8_length), &graphemes))
       return nullptr;
@@ -189,6 +210,8 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
                               static_cast<std::uint32_t>(range.second)))
         return nullptr;
     }
+
+    const auto graphemes_validated_at = ProfileClock::now();
 
     plainroot_render_text_context weighted;
     weighted.fonts.reserve(context->fonts.size());
@@ -203,6 +226,8 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
     layout->metrics.struct_size = sizeof(layout->metrics);
     layout->metrics.font_size = options->base.base.font_size;
 
+    const auto layout_initialized_at = ProfileClock::now();
+
     float visual_x = 0.0F;
     float ascent = 0.0F;
     float descent = 0.0F;
@@ -212,6 +237,9 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
     float ink_right = 0.0F;
     float ink_bottom = 0.0F;
     bool have_ink = false;
+    double run_shape_ms = 0.0;
+    double run_assembly_ms = 0.0;
+    std::size_t shaped_run_count = 0;
     for (const auto& run : std::span(
              options->visual_runs, options->visual_run_count)) {
       const std::size_t local_start =
@@ -227,6 +255,8 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
           ? options->shaping_context_item_offset +
                 static_cast<std::uint32_t>(local_start)
           : 0;
+      const auto run_shape_started =
+          profile ? ProfileClock::now() : ProfileClock::time_point{};
       std::unique_ptr<plainroot_render_text_layout,
                       decltype(&plainroot_render_text_layout_destroy)> shaped(
           plainroot::render::detail::create_layout_with_source_bidi_run(
@@ -235,8 +265,15 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
               options->shaping_context_utf8_length,
               shaping_item_offset),
           plainroot_render_text_layout_destroy);
+      if (profile) {
+        run_shape_ms +=
+            profile_elapsed_ms(run_shape_started, ProfileClock::now());
+        ++shaped_run_count;
+      }
       if (shaped == nullptr) return nullptr;
 
+      const auto run_assembly_started =
+          profile ? ProfileClock::now() : ProfileClock::time_point{};
       for (std::size_t glyph_index = 0;
            glyph_index < shaped->glyphs.size(); ++glyph_index) {
         auto glyph = shaped->glyphs[glyph_index];
@@ -281,6 +318,9 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
       if (!retained_bytes(*layout, &bytes) ||
           bytes > options->output_budget_bytes)
         return nullptr;
+      if (profile)
+        run_assembly_ms +=
+            profile_elapsed_ms(run_assembly_started, ProfileClock::now());
     }
 
     layout->metrics.advance_x = visual_x;
@@ -299,6 +339,26 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
     if (!retained_bytes(*layout, &bytes) ||
         bytes > options->output_budget_bytes)
       return nullptr;
+    if (profile && utf8_length >= 1024) {
+      const auto profile_finished = ProfileClock::now();
+      std::fprintf(
+          stderr,
+          "plainroot-render-ui-profile op=bidi-source-window bytes=%zu "
+          "runs=%zu shaped_runs=%zu context_validation_ms=%.3f "
+          "run_validation_ms=%.3f grapheme_validation_ms=%.3f "
+          "layout_setup_ms=%.3f run_shape_ms=%.3f run_assembly_ms=%.3f "
+          "tail_ms=%.3f total_ms=%.3f glyphs=%zu\n",
+          utf8_length, options->visual_run_count, shaped_run_count,
+          profile_elapsed_ms(profile_started, context_validated_at),
+          profile_elapsed_ms(context_validated_at, runs_validated_at),
+          profile_elapsed_ms(runs_validated_at, graphemes_validated_at),
+          profile_elapsed_ms(graphemes_validated_at, layout_initialized_at),
+          run_shape_ms, run_assembly_ms,
+          profile_elapsed_ms(layout_initialized_at, profile_finished) -
+              run_shape_ms - run_assembly_ms,
+          profile_elapsed_ms(profile_started, profile_finished),
+          layout->glyphs.size());
+    }
     return layout.release();
   } catch (...) {
     return nullptr;

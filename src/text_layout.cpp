@@ -568,6 +568,7 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
           {source.value, source.byte_offset - item_offset, source.byte_length});
     }
 
+    plainroot::render::text_detail::FontFallbackCache font_fallback(context);
     std::vector<VisualRun> runs;
     for (size_t first = 0; first < paragraph_codepoints.size();) {
       const bool rtl = FRIBIDI_LEVEL_IS_RTL(paragraph_levels[first]);
@@ -575,54 +576,71 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
       while (end < paragraph_codepoints.size() &&
              FRIBIDI_LEVEL_IS_RTL(paragraph_levels[end]) == rtl)
         ++end;
-      std::vector<uint32_t> scripts(end - first, 0);
-      uint32_t last_strong = 0;
+      // Preserve fallback selection over the complete script segment because
+      // HarfBuzz also consumes neighboring text from the shaping context.
+      // Only build runs and test fonts for script segments intersecting the
+      // selected item.
+      uint32_t last_strong_script = 0;
       for (size_t index = first; index < end; ++index) {
         const auto script = hb_unicode_script(
             hb_unicode_funcs_get_default(), paragraph_codepoints[index].value);
         if (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED ||
             script == HB_SCRIPT_UNKNOWN)
           continue;
-        const auto tag = hb_script_to_iso15924_tag(script);
-        scripts[index - first] = tag;
-        last_strong = tag;
+        last_strong_script = hb_script_to_iso15924_tag(script);
       }
+
+      const auto append_selected_script_segment =
+          [&](size_t segment_first, size_t segment_end,
+              uint32_t script_tag) {
+            const size_t selected_first =
+                std::max(segment_first, item_first_codepoint);
+            const size_t selected_end = std::min(segment_end, item_end_codepoint);
+            if (selected_first >= selected_end) return;
+
+            const auto font_index = font_fallback.font_index_for(
+                paragraph_logical, segment_first, segment_end);
+            FriBidiStrIndex selected_visual_first =
+                paragraph_logical_to_visual[selected_first];
+            for (size_t index = selected_first + 1; index < selected_end; ++index)
+              selected_visual_first = std::min(
+                  selected_visual_first, paragraph_logical_to_visual[index]);
+            runs.push_back({selected_first - item_first_codepoint,
+                            selected_end - item_first_codepoint,
+                            selected_visual_first, rtl, script_tag, font_index});
+          };
+
+      uint32_t preceding_strong_script = 0;
+      size_t segment_first = first;
+      uint32_t segment_script_tag = 0;
       for (size_t index = first; index < end; ++index) {
-        if (scripts[index - first] != 0) continue;
-        uint32_t inherited = last_strong;
-        for (size_t previous = index; previous > first; --previous) {
-          if (scripts[previous - first - 1] != 0) {
-            inherited = scripts[previous - first - 1];
-            break;
-          }
+        const auto script = hb_unicode_script(
+            hb_unicode_funcs_get_default(), paragraph_codepoints[index].value);
+        uint32_t script_tag = 0;
+        if (script != HB_SCRIPT_COMMON && script != HB_SCRIPT_INHERITED &&
+            script != HB_SCRIPT_UNKNOWN) {
+          script_tag = hb_script_to_iso15924_tag(script);
+          preceding_strong_script = script_tag;
+        } else if (preceding_strong_script != 0) {
+          script_tag = preceding_strong_script;
+        } else if (last_strong_script != 0) {
+          script_tag = last_strong_script;
+        } else {
+          script_tag = options->script_tag;
         }
-        if (inherited == 0) inherited = options->script_tag;
-        scripts[index - first] = inherited;
-      }
-      for (size_t segment_first = first; segment_first < end;) {
-        const uint32_t script_tag = scripts[segment_first - first];
-        size_t segment_end = segment_first + 1;
-        while (segment_end < end &&
-               scripts[segment_end - first] == script_tag)
-          ++segment_end;
-        const auto font_index =
-            plainroot::render::text_detail::fallback_font_for(
-                context, paragraph_logical, segment_first, segment_end);
-        const size_t selected_first =
-            std::max(segment_first, item_first_codepoint);
-        const size_t selected_end = std::min(segment_end, item_end_codepoint);
-        if (selected_first < selected_end) {
-          FriBidiStrIndex selected_visual_first =
-              paragraph_logical_to_visual[selected_first];
-          for (size_t index = selected_first + 1; index < selected_end; ++index)
-            selected_visual_first = std::min(
-                selected_visual_first, paragraph_logical_to_visual[index]);
-          runs.push_back({selected_first - item_first_codepoint,
-                          selected_end - item_first_codepoint,
-                          selected_visual_first, rtl, script_tag, font_index});
+
+        if (index == first) {
+          segment_script_tag = script_tag;
+          continue;
         }
-        segment_first = segment_end;
+        if (script_tag == segment_script_tag) continue;
+
+        append_selected_script_segment(segment_first, index,
+                                       segment_script_tag);
+        segment_first = index;
+        segment_script_tag = script_tag;
       }
+      append_selected_script_segment(segment_first, end, segment_script_tag);
       first = end;
     }
     std::sort(runs.begin(), runs.end(), [](const auto& left, const auto& right) {
