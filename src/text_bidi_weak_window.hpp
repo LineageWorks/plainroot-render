@@ -13,7 +13,7 @@ inline constexpr std::uint32_t kBidiWeakCheckpointStrideBytes = 64 * 1024;
 inline constexpr std::size_t kBidiWeakN0MaximumParagraphBytes = 256 * 1024;
 /* Only matched pairs with a strong type inside need retained N0 metadata.
  * Pairs containing no strong type remain for ordinary neutral resolution. */
-inline constexpr std::size_t kBidiWeakN0MaximumBracketPairs = 256 * 1024;
+inline constexpr std::size_t kBidiWeakN0MaximumBracketPairs = 1024 * 1024;
 
 enum class BidiWeakN0IndexStatus {
   complete,

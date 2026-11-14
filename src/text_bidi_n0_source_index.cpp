@@ -75,54 +75,6 @@ std::int8_t mask_type(std::uint8_t mask) {
                            : static_cast<std::int8_t>(U_RIGHT_TO_LEFT);
 }
 
-class StrongBracketTree final {
-public:
-  explicit StrongBracketTree(std::size_t endpoint_count) {
-    while (leaf_count_ < endpoint_count)
-      leaf_count_ *= 2;
-    tree_.assign(leaf_count_ * 2, 0);
-  }
-
-  void update(std::size_t index, std::int8_t type) {
-    std::size_t node = leaf_count_ + index;
-    tree_[node] = strong_mask(type);
-    while (node > 1) {
-      node /= 2;
-      tree_[node] =
-          static_cast<std::uint8_t>(tree_[node * 2] | tree_[node * 2 + 1]);
-    }
-  }
-
-  std::size_t rightmost_strong_before(std::size_t end) const {
-    return rightmost_strong_before(1, 0, leaf_count_, end);
-  }
-
-  std::int8_t type_at(std::size_t index) const {
-    if (index >= leaf_count_)
-      return 0;
-    return mask_type(tree_[leaf_count_ + index]);
-  }
-
-private:
-  std::size_t rightmost_strong_before(std::size_t node, std::size_t begin,
-                                      std::size_t end,
-                                      std::size_t limit) const {
-    if (begin >= limit || tree_[node] == 0)
-      return kNoIndex;
-    if (end - begin == 1)
-      return begin;
-    const std::size_t middle = begin + (end - begin) / 2;
-    const auto right =
-        rightmost_strong_before(node * 2 + 1, middle, end, limit);
-    return right != kNoIndex
-               ? right
-               : rightmost_strong_before(node * 2, begin, middle, limit);
-  }
-
-  std::size_t leaf_count_ = 1;
-  std::vector<std::uint8_t> tree_;
-};
-
 } // namespace
 
 struct BidiN0SourceBuilder::Impl final {
@@ -344,7 +296,9 @@ struct BidiN0SourceBuilder::Impl final {
       endpoints.push_back(pair.close_offset);
     }
     std::sort(endpoints.begin(), endpoints.end());
-    StrongBracketTree directions(endpoints.size());
+    std::vector<std::uint8_t> resolved_endpoint_masks(endpoints.size(), 0);
+    std::size_t endpoint_cursor = 0;
+    std::size_t last_preceding_strong_endpoint = kNoIndex;
     const std::uint8_t embedding =
         (paragraph_level & 1U) == 0 ? kLeftMask : kRightMask;
     const std::uint8_t opposite =
@@ -365,20 +319,29 @@ struct BidiN0SourceBuilder::Impl final {
       const auto close_index =
           static_cast<std::size_t>(close_it - endpoints.begin());
 
+      /* Pairs are processed in opening order, so each lookup of the last
+       * resolved bracket endpoint before the next opener can advance this
+       * cursor once. A segment tree is unnecessary: updates to a pair's
+       * closing endpoint are visible when the cursor reaches that endpoint. */
+      while (endpoint_cursor < open_index) {
+        if (resolved_endpoint_masks[endpoint_cursor] != 0)
+          last_preceding_strong_endpoint = endpoint_cursor;
+        ++endpoint_cursor;
+      }
+
       std::int8_t resolved = 0;
       bool has_resolution = false;
       if ((pair.enclosed_strong_mask & embedding) != 0) {
         resolved = embedding_type;
         has_resolution = true;
       } else if ((pair.enclosed_strong_mask & opposite) != 0) {
-        const auto preceding_index =
-            directions.rightmost_strong_before(open_index);
         std::uint32_t preceding_offset = 0;
         std::int8_t preceding_type = embedding_type;
         bool has_preceding = false;
-        if (preceding_index != kNoIndex) {
-          preceding_offset = endpoints[preceding_index];
-          preceding_type = directions.type_at(preceding_index);
+        if (last_preceding_strong_endpoint != kNoIndex) {
+          preceding_offset = endpoints[last_preceding_strong_endpoint];
+          preceding_type = mask_type(
+              resolved_endpoint_masks[last_preceding_strong_endpoint]);
           has_preceding = true;
         }
         if (pair.has_preceding_raw_strong &&
@@ -397,8 +360,9 @@ struct BidiN0SourceBuilder::Impl final {
       if (!has_resolution)
         continue;
 
-      directions.update(open_index, resolved);
-      directions.update(close_index, resolved);
+      const auto resolved_mask = strong_mask(resolved);
+      resolved_endpoint_masks[open_index] = resolved_mask;
+      resolved_endpoint_masks[close_index] = resolved_mask;
       index->resolved_brackets.push_back({pair.open_offset, resolved});
       index->resolved_brackets.push_back({pair.close_offset, resolved});
     }

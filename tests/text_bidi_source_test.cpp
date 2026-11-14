@@ -714,6 +714,138 @@ void streamed_n0_indexes_long_bracket_context_with_bounded_storage() {
         "file-backed N0 applies the pair's resolved direction to its endpoint");
 }
 
+void streamed_n0_resolves_nested_and_disjoint_pairs_like_full_paragraph() {
+  const std::u16string reference_text =
+      u"\u05e9\u05dc\u05d5\u05dd (English (\u05e2\u05d1\u05e8\u05d9\u05ea)) "
+      u"and (\u0627\u0644\u0639\u0631\u0628\u064a\u0629)";
+  const std::string paragraph = utf8(reference_text);
+  GeneratedSource storage{paragraph, 0, 17};
+  const auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x2b04);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "source-backed N0 indexes nested and disjoint paired brackets");
+  check(index.n0_index_status == BidiWeakN0IndexStatus::complete,
+        "nested and disjoint source pairs have complete N0 metadata");
+
+  BidiExplicitWindow expected;
+  check(resolve_bidi_weak_types_window(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            paragraph.size(), &expected) == BidiExplicitWindowStatus::ok,
+        "full-paragraph bidi reference resolves nested source pairs");
+  BidiExplicitWindow actual;
+  check(resolve_bidi_weak_types_window(
+            index, source, 0, static_cast<std::uint32_t>(paragraph.size()),
+            &actual) == BidiExplicitWindowStatus::ok,
+        "source-backed window resolves nested source pairs");
+  check(actual.items.size() == expected.items.size(),
+        "source-backed and full-paragraph N0 windows have matching sizes");
+  if (actual.items.size() == expected.items.size()) {
+    for (std::size_t i = 0; i < actual.items.size(); ++i) {
+      check(actual.items[i].source_byte_offset ==
+                    expected.items[i].source_byte_offset &&
+                actual.items[i].weak_bidi_type ==
+                    expected.items[i].weak_bidi_type &&
+                actual.items[i].resolved_level ==
+                    expected.items[i].resolved_level,
+            "source-backed nested and disjoint N0 matches the paragraph "
+            "resolver");
+    }
+  }
+}
+
+void streamed_n0_keeps_ltr_endpoint_as_preceding_strong() {
+  const std::string paragraph =
+      std::string("A (x") + utf8(u"\u05d0") + ") (" + utf8(u"\u05d0") + ")";
+  GeneratedSource storage{paragraph, 0, 2};
+  const auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x2b06);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "source-backed N0 indexes a prior LTR-resolved bracket endpoint");
+  check(index.n0_index_status == BidiWeakN0IndexStatus::complete,
+        "prior LTR-resolved bracket metadata is complete");
+
+  BidiExplicitWindow expected;
+  check(resolve_bidi_weak_types_window(
+            paragraph, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR, 0,
+            paragraph.size(), &expected) == BidiExplicitWindowStatus::ok,
+        "full-paragraph bidi resolves the LTR bracket context");
+  BidiExplicitWindow actual;
+  check(resolve_bidi_weak_types_window(
+            index, source, 0, static_cast<std::uint32_t>(paragraph.size()),
+            &actual) == BidiExplicitWindowStatus::ok,
+        "source-backed bidi resolves the LTR bracket context");
+  check(actual.items.size() == expected.items.size(),
+        "source-backed and full-paragraph LTR bracket windows match in size");
+  if (actual.items.size() == expected.items.size()) {
+    for (std::size_t i = 0; i < actual.items.size(); ++i) {
+      check(actual.items[i].source_byte_offset ==
+                    expected.items[i].source_byte_offset &&
+                actual.items[i].weak_bidi_type ==
+                    expected.items[i].weak_bidi_type &&
+                actual.items[i].resolved_level ==
+                    expected.items[i].resolved_level,
+            "source-backed LTR endpoint resolution matches the paragraph "
+            "resolver");
+    }
+  }
+
+  const auto second_open = static_cast<std::uint32_t>(paragraph.rfind('('));
+  const auto second_open_item =
+      std::find_if(actual.items.begin(), actual.items.end(),
+                   [second_open](const auto &item) {
+                     return item.source_byte_offset == second_open;
+                   });
+  check(second_open_item != actual.items.end() &&
+            second_open_item->weak_bidi_type == U_LEFT_TO_RIGHT,
+        "a resolved LTR close bracket remains the preceding N0 strong type");
+}
+
+void streamed_n0_completes_at_its_bounded_pair_capacity() {
+  constexpr std::size_t pair_count =
+      plainroot::render::prototype::kBidiWeakN0MaximumBracketPairs;
+  const std::string strong_pair = std::string("(") + utf8(u"\u05d0") + ")";
+  std::string paragraph;
+  paragraph.reserve(pair_count * strong_pair.size());
+  for (std::size_t i = 0; i < pair_count; ++i)
+    paragraph += strong_pair;
+  GeneratedSource storage{paragraph, 0, 8191};
+  const auto source = make_source(
+      &storage, static_cast<std::uint32_t>(paragraph.size()), 0x2b05);
+
+  BidiWeakIndex index;
+  check(build_bidi_weak_index(source,
+                              PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR,
+                              &index) == BidiExplicitWindowStatus::ok,
+        "source-backed N0 builds at the configured pair capacity");
+  check(index.n0_index_status == BidiWeakN0IndexStatus::complete,
+        "the configured maximum pair count remains fully resolved");
+  check(index.resolved_brackets.size() == pair_count * 2,
+        "the bounded N0 index retains both endpoints for every pair");
+  check(index.retained_capacity_bytes < 20 * 1024 * 1024,
+        "the bounded maximum N0 index retains less than 20 MiB");
+  if (index.n0_index_status != BidiWeakN0IndexStatus::complete)
+    return;
+
+  const auto last_open =
+      static_cast<std::uint32_t>(paragraph.size() - strong_pair.size());
+  BidiExplicitWindow last_bracket;
+  check(resolve_bidi_weak_types_window(index, source, last_open, 1,
+                                       &last_bracket) ==
+            BidiExplicitWindowStatus::ok,
+        "the final bracket pair remains queryable at the capacity boundary");
+  check(last_bracket.items.size() == 1 &&
+            last_bracket.items.front().codepoint == '(',
+        "the capacity-boundary query returns its opening bracket");
+}
+
 void streamed_n0_reports_its_bracket_pair_cap() {
   constexpr std::size_t pair_count =
       plainroot::render::prototype::kBidiWeakN0MaximumBracketPairs + 1;
@@ -770,6 +902,9 @@ int main() {
   streamed_bidi_index_uses_bounded_memory_for_a_large_paragraph();
   streamed_bidi_index_replays_long_neutral_runs();
   streamed_n0_indexes_long_bracket_context_with_bounded_storage();
+  streamed_n0_resolves_nested_and_disjoint_pairs_like_full_paragraph();
+  streamed_n0_keeps_ltr_endpoint_as_preceding_strong();
+  streamed_n0_completes_at_its_bounded_pair_capacity();
   streamed_n0_reports_its_bracket_pair_cap();
   streamed_n0_reports_bracket_stack_fallback();
   return failures == 0 ? 0 : 1;
