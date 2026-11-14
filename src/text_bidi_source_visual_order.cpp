@@ -153,7 +153,8 @@ bool BidiSourceVisualOrderIndex::append_logical_run(
         return false;
       if (run_levels_.back() == level) {
         const std::uint32_t merged_length = byte_end - last_run_start_;
-        encoded_run_lengths_.resize(last_run_encoded_offset_);
+        if (!encoded_run_lengths_.resize(last_run_encoded_offset_))
+          return false;
         return append_run_length(merged_length);
       }
     } else if (byte_start != next_source_byte_offset_) {
@@ -175,7 +176,8 @@ bool BidiSourceVisualOrderIndex::append_logical_run(
           {byte_start,
            static_cast<std::uint32_t>(last_run_encoded_offset_)});
     }
-    run_levels_.push_back(level);
+    if (!run_levels_.push_back(level))
+      return false;
     maximum_level_ = std::max(maximum_level_, level);
     if ((level & 1U) != 0)
       minimum_odd_level_ = std::min(minimum_odd_level_, level);
@@ -205,6 +207,29 @@ bool BidiSourceVisualOrderIndex::reserve_byte_storage(
     return false;
   storage.reserve(requested);
   return storage.capacity() <= maximum_retained_bytes_ &&
+         retained_capacity_bytes() <= maximum_retained_bytes_;
+}
+
+bool BidiSourceVisualOrderIndex::reserve_byte_storage(
+    ByteStorage &storage, std::size_t required_bytes) {
+  if (required_bytes <= storage.data_capacity_bytes())
+    return true;
+  const std::size_t growth = std::max<std::size_t>(
+      1, std::min<std::uint64_t>(kStorageGrowthBytes,
+                                 maximum_retained_bytes_ / 16));
+  if (required_bytes > std::numeric_limits<std::size_t>::max() - (growth - 1))
+    return false;
+  const std::size_t requested =
+      ((required_bytes + growth - 1) / growth) * growth;
+  const std::size_t retained = retained_capacity_bytes();
+  const std::size_t current = storage.capacity_bytes();
+  const std::size_t projected =
+      storage.capacity_after_reserve_bytes(requested);
+  if (retained < current || projected > maximum_retained_bytes_ -
+                                             (retained - current))
+    return false;
+  storage.reserve(requested);
+  return storage.capacity_bytes() <= maximum_retained_bytes_ &&
          retained_capacity_bytes() <= maximum_retained_bytes_;
 }
 
@@ -248,9 +273,7 @@ bool BidiSourceVisualOrderIndex::append_run_length(std::uint32_t length) {
       !reserve_byte_storage(encoded_run_lengths_,
                             encoded_run_lengths_.size() + count))
     return false;
-  encoded_run_lengths_.insert(encoded_run_lengths_.end(), encoded,
-                              encoded + count);
-  return true;
+  return encoded_run_lengths_.append(encoded, count);
 }
 
 bool BidiSourceVisualOrderIndex::decode_run_length(
@@ -345,15 +368,15 @@ bool BidiSourceVisualOrderIndex::finish_visual_order() {
 
 std::size_t BidiSourceVisualOrderIndex::retained_capacity_bytes() const
     noexcept {
-  return encoded_run_lengths_.capacity() + run_levels_.capacity() +
+  return encoded_run_lengths_.capacity_bytes() + run_levels_.capacity_bytes() +
          checkpoints_.capacity() * sizeof(RunCheckpoint) +
          level_min_tree_.capacity();
 }
 
 void BidiSourceVisualOrderIndex::fail(std::uint32_t status) noexcept {
   status_ = status;
-  std::vector<std::uint8_t>().swap(encoded_run_lengths_);
-  std::vector<std::uint8_t>().swap(run_levels_);
+  encoded_run_lengths_.clear();
+  run_levels_.clear();
   std::vector<RunCheckpoint>().swap(checkpoints_);
   std::vector<std::uint8_t>().swap(level_min_tree_);
   last_run_start_ = 0;
