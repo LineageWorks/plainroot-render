@@ -17,6 +17,12 @@ struct Source {
   std::uint64_t revision = 1;
   bool cancelled = false;
   bool changed = false;
+  std::uint64_t logical_byte_length = 0;
+  bool repeat_pattern = false;
+
+  std::uint64_t byte_length() const {
+    return logical_byte_length == 0 ? bytes->size() : logical_byte_length;
+  }
 };
 
 std::uint32_t read_at(void* user_data, std::uint64_t identity,
@@ -34,13 +40,27 @@ std::uint32_t read_at(void* user_data, std::uint64_t identity,
   if (source->changed || identity != source->identity ||
       revision != source->revision)
     return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_CHANGED;
-  if (byte_offset >= source->bytes->size())
+  const std::uint64_t source_length = source->byte_length();
+  if (byte_offset >= source_length)
     return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_ERROR;
 
   const std::size_t amount = std::min(
       {requested_bytes, source->maximum_read,
-       source->bytes->size() - static_cast<std::size_t>(byte_offset)});
-  std::memcpy(destination, source->bytes->data() + byte_offset, amount);
+       static_cast<std::size_t>(source_length - byte_offset)});
+  if (source->repeat_pattern) {
+    std::size_t copied = 0;
+    while (copied < amount) {
+      const std::size_t pattern_offset =
+          static_cast<std::size_t>((byte_offset + copied) % source->bytes->size());
+      const std::size_t count =
+          std::min(amount - copied, source->bytes->size() - pattern_offset);
+      std::memcpy(destination + copied,
+                  source->bytes->data() + pattern_offset, count);
+      copied += count;
+    }
+  } else {
+    std::memcpy(destination, source->bytes->data() + byte_offset, amount);
+  }
   *bytes_read = amount;
   return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_OK;
 }
@@ -85,11 +105,50 @@ Analysis analyze(Source& source, std::uint32_t direction =
   options.source.struct_size = sizeof(options.source);
   options.source.user_data = &source;
   options.source.read_at = read_at;
-  options.source.byte_length = source.bytes->size();
+  options.source.byte_length = source.byte_length();
   options.source.identity = source.identity;
   options.source.revision = source.revision;
   options.paragraph_direction = direction;
   return Analysis(plainroot_render_text_bidi_source_analysis_create_v1(&options));
+}
+
+Analysis analyze_incremental(
+    Source& source,
+    std::uint32_t direction =
+        PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO) {
+  plainroot_render_text_bidi_source_options_v1 options{};
+  options.struct_size = sizeof(options);
+  options.source.struct_size = sizeof(options.source);
+  options.source.user_data = &source;
+  options.source.read_at = read_at;
+  options.source.byte_length = source.byte_length();
+  options.source.identity = source.identity;
+  options.source.revision = source.revision;
+  options.paragraph_direction = direction;
+  return Analysis(
+      plainroot_render_text_bidi_source_analysis_create_incremental_v1(
+          &options));
+}
+
+bool complete_analysis(const Analysis& analysis) {
+  if (analysis == nullptr)
+    return false;
+  plainroot_render_text_bidi_source_metrics_v1 metrics{};
+  metrics.struct_size = sizeof(metrics);
+  if (!plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+          analysis.get(), &metrics))
+    return false;
+  while (metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS) {
+    plainroot_render_text_bidi_source_analysis_advance_v1(
+        analysis.get(), 1024 * 1024);
+    metrics = {};
+    metrics.struct_size = sizeof(metrics);
+    if (!plainroot_render_text_bidi_source_analysis_get_metrics_v1(
+            analysis.get(), &metrics))
+      return false;
+  }
+  return metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK &&
+         metrics.n0_status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE;
 }
 
 plainroot_render_text_bidi_source_visual_index_metrics_v1 metrics_for(
@@ -393,12 +452,105 @@ void test_resource_limit_and_unsupported_fallback() {
   }
 }
 
+void test_compact_visual_index_for_large_mixed_line() {
+  constexpr std::uint64_t kParagraphBytes = 256ULL * 1024 * 1024;
+  constexpr std::uint64_t kIndexBudgetBytes = 32ULL * 1024 * 1024;
+  std::string pattern = "abc ";
+  pattern += "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7";
+  pattern += " xyz 123";
+  pattern.resize(59, ' ');
+  std::string block;
+  block.reserve((1024 * 1024 / pattern.size()) * pattern.size());
+  for (std::size_t repeats = 0; repeats < 1024 * 1024 / pattern.size();
+       ++repeats)
+    block += pattern;
+
+  Source source{&block, 64 * 1024, 505, 8};
+  source.logical_byte_length = kParagraphBytes;
+  source.repeat_pattern = true;
+  Analysis analysis = analyze_incremental(
+      source, PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_LTR);
+  check(analysis != nullptr,
+        "creates incremental analysis for a virtual 256 MiB mixed line");
+  if (!analysis || !complete_analysis(analysis)) {
+    check(false, "completes paragraph analysis for a virtual 256 MiB line");
+    return;
+  }
+
+  Index index(plainroot_render_text_bidi_source_visual_index_create_v1(
+      analysis.get(), kIndexBudgetBytes));
+  check(index != nullptr, "creates a bounded global index for the large line");
+  if (!index)
+    return;
+  auto metrics = metrics_for(index);
+  while (metrics.status ==
+         PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_IN_PROGRESS) {
+    plainroot_render_text_bidi_source_visual_index_advance_v1(
+        index.get(), 256 * 1024);
+    metrics = metrics_for(index);
+  }
+  check(metrics.status == PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_OK,
+        "completes global visual ordering within the configured memory budget");
+  check(metrics.source_byte_length == kParagraphBytes &&
+            metrics.next_source_byte_offset == kParagraphBytes,
+        "indexes every source byte in the large mixed line");
+  check(metrics.visual_run_count > 8'000'000,
+        "covers the dense mixed-script run count of the large line");
+  check(metrics.retained_capacity_bytes <= kIndexBudgetBytes &&
+            metrics.retained_capacity_bytes < 24ULL * 1024 * 1024,
+        "stores the large visual index compactly below its 32 MiB ceiling");
+  if (metrics.status != PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_OK ||
+      metrics.visual_run_count == 0)
+    return;
+
+  const std::size_t run_count = metrics.visual_run_count;
+  for (std::size_t sample = 0; sample <= 16; ++sample) {
+    const std::size_t visual_index =
+        sample == 16 ? run_count - 1 : (run_count - 1) * sample / 16;
+    plainroot_render_text_bidi_source_global_visual_run_v1 run{};
+    run.struct_size = sizeof(run);
+    check(plainroot_render_text_bidi_source_visual_index_get_visual_run_v1(
+              index.get(), source.identity, source.revision, visual_index,
+              &run) != 0,
+          "reads a sampled large global visual run");
+    check(run.visual_order == visual_index && run.byte_start < run.byte_end,
+          "sampled large visual runs preserve identity order and valid ranges");
+    if (sample == 0)
+      check(run.byte_start == 0,
+            "first visual run starts at the paragraph boundary");
+    if (sample == 16)
+      check(run.byte_end == kParagraphBytes,
+            "last visual run ends at the paragraph boundary");
+  }
+
+  for (std::uint64_t sample = 1; sample <= 8; ++sample) {
+    const std::uint64_t byte_offset = kParagraphBytes * sample / 9;
+    plainroot_render_text_bidi_source_global_visual_run_v1 run{};
+    run.struct_size = sizeof(run);
+    check(plainroot_render_text_bidi_source_visual_index_get_run_at_caret_v1(
+              index.get(), source.identity, source.revision, byte_offset,
+              PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING, &run) != 0,
+          "finds the visual run at a sampled caret in the large line");
+    check(run.byte_start <= byte_offset && byte_offset < run.byte_end,
+          "large caret lookup returns a run containing the caret");
+    plainroot_render_text_bidi_source_global_visual_run_v1 visual_run{};
+    visual_run.struct_size = sizeof(visual_run);
+    check(plainroot_render_text_bidi_source_visual_index_get_visual_run_v1(
+              index.get(), source.identity, source.revision,
+              static_cast<std::size_t>(run.visual_order), &visual_run) != 0 &&
+              visual_run.byte_start == run.byte_start &&
+              visual_run.byte_end == run.byte_end,
+          "large caret and visual-order queries resolve the same run");
+  }
+}
+
 }  // namespace
 
 int main() {
   test_small_global_order_and_resume();
   test_long_run_crossing_window_boundary();
   test_resource_limit_and_unsupported_fallback();
+  test_compact_visual_index_for_large_mixed_line();
   if (failures != 0)
     return 1;
   std::cout << "Source-backed global bidi visual-order checks passed\n";

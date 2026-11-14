@@ -3,6 +3,8 @@
 #include "text_bidi_source_order.hpp"
 
 #include <algorithm>
+#include <limits>
+#include <new>
 #include <utility>
 
 namespace plainroot::render::prototype::detail {
@@ -134,51 +136,145 @@ std::uint32_t BidiSourceVisualOrderIndex::choose_window_length(
   return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_OK;
 }
 
-bool BidiSourceVisualOrderIndex::ensure_run_capacity() {
-  constexpr std::size_t bytes_per_index = sizeof(std::uint32_t);
-  const std::size_t bytes_per_run = sizeof(BidiSourceGlobalVisualRun);
-  const std::size_t maximum_runs = static_cast<std::size_t>(
-      maximum_retained_bytes_ / (bytes_per_run + bytes_per_index));
-  if (logical_runs_.size() >= maximum_runs)
-    return false;
-  if (logical_runs_.size() < logical_runs_.capacity())
-    return true;
-
-  const std::size_t current = logical_runs_.capacity();
-  const std::size_t requested =
-      current == 0 ? std::min<std::size_t>(16, maximum_runs)
-                   : std::min(maximum_runs, current * 2);
-  if (requested <= current)
-    return false;
-  logical_runs_.reserve(requested);
-  return logical_runs_.capacity() <= maximum_runs &&
-         logical_runs_.capacity() *
-                 (bytes_per_run + bytes_per_index) <=
-             maximum_retained_bytes_;
-}
-
 bool BidiSourceVisualOrderIndex::append_logical_run(
     std::uint32_t byte_start, std::uint32_t byte_end,
     std::uint8_t level) noexcept {
   if (byte_start >= byte_end || level > 125)
     return false;
-  if (!logical_runs_.empty()) {
-    auto &previous = logical_runs_.back();
-    if (previous.byte_end != byte_start)
-      return false;
-    if (previous.level == level) {
-      previous.byte_end = byte_end;
-      return true;
-    }
-  }
+
   try {
-    if (!ensure_run_capacity())
+    if (!run_levels_.empty()) {
+      std::size_t encoded_offset = last_run_encoded_offset_;
+      std::uint32_t previous_length = 0;
+      if (!decode_run_length(&encoded_offset, &previous_length) ||
+          last_run_start_ > std::numeric_limits<std::uint32_t>::max() -
+                                previous_length ||
+          last_run_start_ + previous_length != byte_start)
+        return false;
+      if (run_levels_.back() == level) {
+        const std::uint32_t merged_length = byte_end - last_run_start_;
+        encoded_run_lengths_.resize(last_run_encoded_offset_);
+        return append_run_length(merged_length);
+      }
+    } else if (byte_start != next_source_byte_offset_) {
       return false;
-    logical_runs_.push_back({byte_start, byte_end, 0, level});
+    }
+
+    const bool checkpoint_needed =
+        run_levels_.size() % kRunCheckpointStride == 0;
+    if (!reserve_byte_storage(run_levels_, run_levels_.size() + 1) ||
+        (checkpoint_needed &&
+         !reserve_checkpoints(checkpoints_.size() + 1)))
+      return false;
+    last_run_start_ = byte_start;
+    last_run_encoded_offset_ = encoded_run_lengths_.size();
+    if (!append_run_length(byte_end - byte_start))
+      return false;
+    if (checkpoint_needed) {
+      checkpoints_.push_back(
+          {byte_start,
+           static_cast<std::uint32_t>(last_run_encoded_offset_)});
+    }
+    run_levels_.push_back(level);
+    maximum_level_ = std::max(maximum_level_, level);
+    if ((level & 1U) != 0)
+      minimum_odd_level_ = std::min(minimum_odd_level_, level);
+    if (retained_capacity_bytes() > maximum_retained_bytes_)
+      return false;
     return true;
   } catch (...) {
     return false;
   }
+}
+
+bool BidiSourceVisualOrderIndex::reserve_byte_storage(
+    std::vector<std::uint8_t> &storage, std::size_t required_bytes) {
+  if (required_bytes <= storage.capacity())
+    return true;
+  const std::size_t growth = std::max<std::size_t>(
+      1, std::min<std::uint64_t>(kStorageGrowthBytes,
+                                 maximum_retained_bytes_ / 16));
+  if (required_bytes > std::numeric_limits<std::size_t>::max() - (growth - 1))
+    return false;
+  const std::size_t requested =
+      ((required_bytes + growth - 1) / growth) * growth;
+  const std::size_t retained = retained_capacity_bytes();
+  const std::size_t current = storage.capacity();
+  if (retained < current || requested > maximum_retained_bytes_ -
+                                                (retained - current))
+    return false;
+  storage.reserve(requested);
+  return storage.capacity() <= maximum_retained_bytes_ &&
+         retained_capacity_bytes() <= maximum_retained_bytes_;
+}
+
+bool BidiSourceVisualOrderIndex::reserve_checkpoints(
+    std::size_t required_count) {
+  if (required_count <= checkpoints_.capacity())
+    return true;
+  const std::size_t growth_bytes = std::max<std::size_t>(
+      1, std::min<std::uint64_t>(kStorageGrowthBytes,
+                                 maximum_retained_bytes_ / 16));
+  const std::size_t growth =
+      std::max<std::size_t>(1, growth_bytes / sizeof(RunCheckpoint));
+  if (required_count > std::numeric_limits<std::size_t>::max() - (growth - 1))
+    return false;
+  const std::size_t requested =
+      ((required_count + growth - 1) / growth) * growth;
+  const std::size_t retained = retained_capacity_bytes();
+  const std::size_t current = checkpoints_.capacity() * sizeof(RunCheckpoint);
+  const std::size_t requested_bytes = requested * sizeof(RunCheckpoint);
+  if (retained < current ||
+      requested_bytes > maximum_retained_bytes_ - (retained - current))
+    return false;
+  checkpoints_.reserve(requested);
+  return checkpoints_.capacity() * sizeof(RunCheckpoint) <=
+             maximum_retained_bytes_ &&
+         retained_capacity_bytes() <= maximum_retained_bytes_;
+}
+
+bool BidiSourceVisualOrderIndex::append_run_length(std::uint32_t length) {
+  if (length == 0)
+    return false;
+  std::uint8_t encoded[5]{};
+  std::size_t count = 0;
+  while (length >= 0x80U) {
+    encoded[count++] = static_cast<std::uint8_t>((length & 0x7fU) | 0x80U);
+    length >>= 7U;
+  }
+  encoded[count++] = static_cast<std::uint8_t>(length);
+  if (count > std::numeric_limits<std::size_t>::max() -
+                  encoded_run_lengths_.size() ||
+      !reserve_byte_storage(encoded_run_lengths_,
+                            encoded_run_lengths_.size() + count))
+    return false;
+  encoded_run_lengths_.insert(encoded_run_lengths_.end(), encoded,
+                              encoded + count);
+  return true;
+}
+
+bool BidiSourceVisualOrderIndex::decode_run_length(
+    std::size_t *encoded_offset, std::uint32_t *length) const noexcept {
+  if (encoded_offset == nullptr || length == nullptr)
+    return false;
+  std::uint32_t value = 0;
+  unsigned shift = 0;
+  for (unsigned byte_index = 0; byte_index < 5; ++byte_index) {
+    if (*encoded_offset >= encoded_run_lengths_.size())
+      return false;
+    const std::uint8_t byte = encoded_run_lengths_[(*encoded_offset)++];
+    if (shift == 28 && (byte & 0xf0U) != 0)
+      return false;
+    value |= static_cast<std::uint32_t>(byte & 0x7fU) << shift;
+    if ((byte & 0x80U) == 0) {
+      if (value == 0)
+        return false;
+      *length = value;
+      return true;
+    }
+    shift += 7;
+  }
+  return false;
 }
 
 std::uint32_t BidiSourceVisualOrderIndex::append_window(
@@ -229,46 +325,16 @@ std::uint32_t BidiSourceVisualOrderIndex::append_window(
 
 bool BidiSourceVisualOrderIndex::finish_visual_order() {
   try {
-    visual_to_logical_.reserve(logical_runs_.size());
-    for (std::size_t logical = 0; logical < logical_runs_.size(); ++logical)
-      visual_to_logical_.push_back(static_cast<std::uint32_t>(logical));
+    if (run_levels_.empty())
+      return false;
+    if ((resolved_index_->paragraph_level & 1U) != 0)
+      minimum_odd_level_ =
+          std::min(minimum_odd_level_, resolved_index_->paragraph_level);
 
-    if (!visual_to_logical_.empty()) {
-      std::uint8_t maximum_level = 0;
-      std::uint8_t minimum_odd_level =
-          (resolved_index_->paragraph_level & 1U) != 0
-              ? resolved_index_->paragraph_level
-              : 126;
-      for (const auto &run : logical_runs_) {
-        maximum_level = std::max(maximum_level, run.level);
-        if ((run.level & 1U) != 0)
-          minimum_odd_level = std::min(minimum_odd_level, run.level);
-      }
-
-      if (minimum_odd_level != 126) {
-        for (int level = maximum_level; level >= minimum_odd_level; --level) {
-          std::size_t begin = 0;
-          while (begin < visual_to_logical_.size()) {
-            while (begin < visual_to_logical_.size() &&
-                   logical_runs_[visual_to_logical_[begin]].level < level)
-              ++begin;
-            std::size_t end = begin;
-            while (end < visual_to_logical_.size() &&
-                   logical_runs_[visual_to_logical_[end]].level >= level)
-              ++end;
-            std::reverse(visual_to_logical_.begin() +
-                             static_cast<std::ptrdiff_t>(begin),
-                         visual_to_logical_.begin() +
-                             static_cast<std::ptrdiff_t>(end));
-            begin = end;
-          }
-        }
-      }
-    }
-
-    for (std::size_t visual = 0; visual < visual_to_logical_.size(); ++visual)
-      logical_runs_[visual_to_logical_[visual]].visual_order =
-          static_cast<std::uint32_t>(visual);
+    visual_order_is_identity_ =
+        maximum_level_ <= 1 || minimum_odd_level_ > maximum_level_;
+    if (!visual_order_is_identity_)
+      build_level_min_tree();
     if (retained_capacity_bytes() > maximum_retained_bytes_)
       return false;
     return true;
@@ -279,14 +345,23 @@ bool BidiSourceVisualOrderIndex::finish_visual_order() {
 
 std::size_t BidiSourceVisualOrderIndex::retained_capacity_bytes() const
     noexcept {
-  return logical_runs_.capacity() * sizeof(BidiSourceGlobalVisualRun) +
-         visual_to_logical_.capacity() * sizeof(std::uint32_t);
+  return encoded_run_lengths_.capacity() + run_levels_.capacity() +
+         checkpoints_.capacity() * sizeof(RunCheckpoint) +
+         level_min_tree_.capacity();
 }
 
 void BidiSourceVisualOrderIndex::fail(std::uint32_t status) noexcept {
   status_ = status;
-  std::vector<BidiSourceGlobalVisualRun>().swap(logical_runs_);
-  std::vector<std::uint32_t>().swap(visual_to_logical_);
+  std::vector<std::uint8_t>().swap(encoded_run_lengths_);
+  std::vector<std::uint8_t>().swap(run_levels_);
+  std::vector<RunCheckpoint>().swap(checkpoints_);
+  std::vector<std::uint8_t>().swap(level_min_tree_);
+  last_run_start_ = 0;
+  last_run_encoded_offset_ = 0;
+  maximum_level_ = 0;
+  minimum_odd_level_ = 126;
+  level_tree_base_ = 0;
+  visual_order_is_identity_ = true;
 }
 
 std::uint32_t BidiSourceVisualOrderIndex::advance(
@@ -357,24 +432,283 @@ bool BidiSourceVisualOrderIndex::get_metrics(
   metrics->retained_capacity_bytes = retained_capacity_bytes();
   metrics->maximum_retained_bytes = maximum_retained_bytes_;
   metrics->next_source_byte_offset = next_source_byte_offset_;
-  metrics->visual_run_count = logical_runs_.size();
+  metrics->visual_run_count = run_levels_.size();
   return true;
 }
 
-bool BidiSourceVisualOrderIndex::fill_public_run(
+bool BidiSourceVisualOrderIndex::get_logical_run(
     std::size_t logical_index,
     plainroot_render_text_bidi_source_global_visual_run_v1 *run) const
     noexcept {
-  if (run == nullptr || logical_index >= logical_runs_.size())
+  if (run == nullptr || run->struct_size != sizeof(*run) ||
+      logical_index >= run_levels_.size() || checkpoints_.empty())
     return false;
-  const auto &source = logical_runs_[logical_index];
-  run->resolved_level = source.level;
-  run->byte_start = source.byte_start;
-  run->byte_end = source.byte_end;
-  run->visual_order = source.visual_order;
-  run->direction = (source.level & 1U) != 0 ? PLAINROOT_RENDER_TEXT_RTL
-                                            : PLAINROOT_RENDER_TEXT_LTR;
+
+  const std::size_t checkpoint_index =
+      logical_index / kRunCheckpointStride;
+  if (checkpoint_index >= checkpoints_.size())
+    return false;
+  const std::size_t first_run = checkpoint_index * kRunCheckpointStride;
+  std::uint64_t byte_offset = checkpoints_[checkpoint_index].byte_offset;
+  std::size_t encoded_offset = checkpoints_[checkpoint_index].encoded_offset;
+  for (std::size_t index = first_run; index <= logical_index; ++index) {
+    std::uint32_t run_length = 0;
+    if (!decode_run_length(&encoded_offset, &run_length) ||
+        byte_offset > std::numeric_limits<std::uint64_t>::max() - run_length)
+      return false;
+    if (index == logical_index) {
+      const std::uint8_t level = run_levels_[index];
+      run->resolved_level = level;
+      run->byte_start = byte_offset;
+      run->byte_end = byte_offset + run_length;
+      run->direction = (level & 1U) != 0 ? PLAINROOT_RENDER_TEXT_RTL
+                                        : PLAINROOT_RENDER_TEXT_LTR;
+      return true;
+    }
+    byte_offset += run_length;
+  }
+  return false;
+}
+
+bool BidiSourceVisualOrderIndex::fill_public_run(
+    std::size_t logical_index, std::size_t visual_index,
+    plainroot_render_text_bidi_source_global_visual_run_v1 *run) const
+    noexcept {
+  if (run == nullptr || run->struct_size != sizeof(*run))
+    return false;
+  plainroot_render_text_bidi_source_global_visual_run_v1 result{};
+  result.struct_size = sizeof(result);
+  if (!get_logical_run(logical_index, &result))
+    return false;
+  result.visual_order = visual_index;
+  *run = result;
   return true;
+}
+
+bool BidiSourceVisualOrderIndex::find_logical_run_at_caret(
+    std::uint64_t byte_offset, std::uint32_t affinity,
+    std::size_t *logical_index) const noexcept {
+  if (logical_index == nullptr || checkpoints_.empty() ||
+      (affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING &&
+       affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING))
+    return false;
+
+  std::size_t first = 0;
+  std::size_t last = checkpoints_.size();
+  while (first < last) {
+    const std::size_t middle = first + (last - first) / 2;
+    if (checkpoints_[middle].byte_offset <= byte_offset)
+      first = middle + 1;
+    else
+      last = middle;
+  }
+  const std::size_t checkpoint_index = first == 0 ? 0 : first - 1;
+  const std::size_t checkpoint_run =
+      checkpoint_index * kRunCheckpointStride;
+  const auto &checkpoint = checkpoints_[checkpoint_index];
+
+  if (affinity == PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING &&
+      byte_offset == checkpoint.byte_offset && checkpoint_run != 0) {
+    *logical_index = checkpoint_run - 1;
+    return true;
+  }
+
+  std::uint64_t run_start = checkpoint.byte_offset;
+  std::size_t encoded_offset = checkpoint.encoded_offset;
+  for (std::size_t index = checkpoint_run; index < run_levels_.size(); ++index) {
+    std::uint32_t run_length = 0;
+    if (!decode_run_length(&encoded_offset, &run_length) ||
+        run_start > std::numeric_limits<std::uint64_t>::max() - run_length)
+      return false;
+    const std::uint64_t run_end = run_start + run_length;
+    if (affinity == PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING) {
+      if (run_start <= byte_offset && byte_offset < run_end) {
+        *logical_index = index;
+        return true;
+      }
+    } else if (run_start < byte_offset && byte_offset <= run_end) {
+      *logical_index = index;
+      return true;
+    }
+    if (run_start > byte_offset)
+      return false;
+    run_start = run_end;
+  }
+  return false;
+}
+
+void BidiSourceVisualOrderIndex::build_level_min_tree() {
+  const std::size_t block_count =
+      (run_levels_.size() + kRunsPerLevelBlock - 1) / kRunsPerLevelBlock;
+  level_tree_base_ = 1;
+  while (level_tree_base_ < block_count) {
+    if (level_tree_base_ > std::numeric_limits<std::size_t>::max() / 2)
+      throw std::bad_alloc();
+    level_tree_base_ *= 2;
+  }
+  if (level_tree_base_ > std::numeric_limits<std::size_t>::max() / 2)
+    throw std::bad_alloc();
+  const std::size_t required = level_tree_base_ * 2;
+  if (!reserve_byte_storage(level_min_tree_, required))
+    throw std::bad_alloc();
+  level_min_tree_.assign(required, std::numeric_limits<std::uint8_t>::max());
+  for (std::size_t block = 0; block < block_count; ++block) {
+    const std::size_t begin = block * kRunsPerLevelBlock;
+    const std::size_t end =
+        std::min(run_levels_.size(), begin + kRunsPerLevelBlock);
+    std::uint8_t minimum = std::numeric_limits<std::uint8_t>::max();
+    for (std::size_t index = begin; index < end; ++index)
+      minimum = std::min(minimum, run_levels_[index]);
+    level_min_tree_[level_tree_base_ + block] = minimum;
+  }
+  for (std::size_t node = level_tree_base_; node-- > 1;)
+    level_min_tree_[node] =
+        std::min(level_min_tree_[node * 2], level_min_tree_[node * 2 + 1]);
+}
+
+std::size_t BidiSourceVisualOrderIndex::find_first_block_below(
+    std::size_t node, std::size_t begin, std::size_t end,
+    std::size_t query_begin, std::size_t query_end,
+    std::uint8_t threshold) const noexcept {
+  constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
+  if (begin >= query_end || end <= query_begin ||
+      node >= level_min_tree_.size() || level_min_tree_[node] >= threshold)
+    return no_index;
+  if (end - begin == 1)
+    return begin;
+  const std::size_t middle = begin + (end - begin) / 2;
+  const std::size_t left = find_first_block_below(
+      node * 2, begin, middle, query_begin, query_end, threshold);
+  return left != no_index
+             ? left
+             : find_first_block_below(node * 2 + 1, middle, end, query_begin,
+                                      query_end, threshold);
+}
+
+std::size_t BidiSourceVisualOrderIndex::find_last_block_below(
+    std::size_t node, std::size_t begin, std::size_t end,
+    std::size_t query_begin, std::size_t query_end,
+    std::uint8_t threshold) const noexcept {
+  constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
+  if (begin >= query_end || end <= query_begin ||
+      node >= level_min_tree_.size() || level_min_tree_[node] >= threshold)
+    return no_index;
+  if (end - begin == 1)
+    return begin;
+  const std::size_t middle = begin + (end - begin) / 2;
+  const std::size_t right = find_last_block_below(
+      node * 2 + 1, middle, end, query_begin, query_end, threshold);
+  return right != no_index
+             ? right
+             : find_last_block_below(node * 2, begin, middle, query_begin,
+                                     query_end, threshold);
+}
+
+std::size_t BidiSourceVisualOrderIndex::find_previous_level_below(
+    std::size_t position, std::uint8_t threshold) const noexcept {
+  constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
+  if (position >= run_levels_.size())
+    return no_index;
+  const std::size_t block = position / kRunsPerLevelBlock;
+  const std::size_t block_begin = block * kRunsPerLevelBlock;
+  for (std::size_t index = position; index > block_begin;) {
+    --index;
+    if (run_levels_[index] < threshold)
+      return index;
+  }
+  if (block == 0 || level_tree_base_ == 0)
+    return no_index;
+  const std::size_t candidate = find_last_block_below(
+      1, 0, level_tree_base_, 0, block, threshold);
+  if (candidate == no_index)
+    return no_index;
+  const std::size_t begin = candidate * kRunsPerLevelBlock;
+  const std::size_t end = std::min(run_levels_.size(),
+                                   begin + kRunsPerLevelBlock);
+  for (std::size_t index = end; index > begin;) {
+    --index;
+    if (run_levels_[index] < threshold)
+      return index;
+  }
+  return no_index;
+}
+
+std::size_t BidiSourceVisualOrderIndex::find_next_level_below(
+    std::size_t position, std::uint8_t threshold) const noexcept {
+  constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
+  if (position >= run_levels_.size())
+    return no_index;
+  const std::size_t block = position / kRunsPerLevelBlock;
+  const std::size_t block_end = std::min(
+      run_levels_.size(), (block + 1) * kRunsPerLevelBlock);
+  for (std::size_t index = position + 1; index < block_end; ++index) {
+    if (run_levels_[index] < threshold)
+      return index;
+  }
+  const std::size_t block_count =
+      (run_levels_.size() + kRunsPerLevelBlock - 1) / kRunsPerLevelBlock;
+  if (block + 1 >= block_count || level_tree_base_ == 0)
+    return no_index;
+  const std::size_t candidate = find_first_block_below(
+      1, 0, level_tree_base_, block + 1, block_count, threshold);
+  if (candidate == no_index)
+    return no_index;
+  const std::size_t begin = candidate * kRunsPerLevelBlock;
+  const std::size_t end = std::min(run_levels_.size(),
+                                   begin + kRunsPerLevelBlock);
+  for (std::size_t index = begin; index < end; ++index) {
+    if (run_levels_[index] < threshold)
+      return index;
+  }
+  return no_index;
+}
+
+std::size_t BidiSourceVisualOrderIndex::map_visual_to_logical(
+    std::size_t visual_index) const noexcept {
+  if (visual_order_is_identity_)
+    return visual_index;
+  std::size_t position = visual_index;
+  for (unsigned level = minimum_odd_level_; level <= maximum_level_; ++level) {
+    if (run_levels_[position] < level)
+      continue;
+    const std::size_t previous = find_previous_level_below(
+        position, static_cast<std::uint8_t>(level));
+    const std::size_t next = find_next_level_below(
+        position, static_cast<std::uint8_t>(level));
+    const std::size_t left =
+        previous == std::numeric_limits<std::size_t>::max() ? 0
+                                                            : previous + 1;
+    const std::size_t right =
+        next == std::numeric_limits<std::size_t>::max()
+            ? run_levels_.size() - 1
+            : next - 1;
+    position = left + right - position;
+  }
+  return position;
+}
+
+std::size_t BidiSourceVisualOrderIndex::map_logical_to_visual(
+    std::size_t logical_index) const noexcept {
+  if (visual_order_is_identity_)
+    return logical_index;
+  std::size_t position = logical_index;
+  for (int level = maximum_level_; level >= minimum_odd_level_; --level) {
+    if (run_levels_[position] < level)
+      continue;
+    const std::size_t previous = find_previous_level_below(
+        position, static_cast<std::uint8_t>(level));
+    const std::size_t next = find_next_level_below(
+        position, static_cast<std::uint8_t>(level));
+    const std::size_t left =
+        previous == std::numeric_limits<std::size_t>::max() ? 0
+                                                            : previous + 1;
+    const std::size_t right =
+        next == std::numeric_limits<std::size_t>::max()
+            ? run_levels_.size() - 1
+            : next - 1;
+    position = left + right - position;
+  }
+  return position;
 }
 
 bool BidiSourceVisualOrderIndex::get_visual_run(
@@ -386,9 +720,10 @@ bool BidiSourceVisualOrderIndex::get_visual_run(
       source_ == nullptr || expected_identity != source_->identity ||
       expected_revision != source_->revision || run == nullptr ||
       run->struct_size != sizeof(*run) ||
-      visual_order >= visual_to_logical_.size())
+      visual_order >= run_levels_.size())
     return false;
-  return fill_public_run(visual_to_logical_[visual_order], run);
+  const std::size_t logical_index = map_visual_to_logical(visual_order);
+  return fill_public_run(logical_index, visual_order, run);
 }
 
 bool BidiSourceVisualOrderIndex::get_run_at_caret(
@@ -402,32 +737,13 @@ bool BidiSourceVisualOrderIndex::get_run_at_caret(
       run->struct_size != sizeof(*run) ||
       (affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING &&
        affinity != PLAINROOT_RENDER_TEXT_CARET_AFFINITY_TRAILING) ||
-      byte_offset > source_->byte_length || logical_runs_.empty())
+      byte_offset > source_->byte_length || run_levels_.empty())
     return false;
-
-  auto selected = logical_runs_.end();
-  if (affinity == PLAINROOT_RENDER_TEXT_CARET_AFFINITY_LEADING) {
-    selected = std::lower_bound(
-        logical_runs_.begin(), logical_runs_.end(), byte_offset,
-        [](const BidiSourceGlobalVisualRun &candidate, std::uint64_t offset) {
-          return candidate.byte_end <= offset;
-        });
-  } else {
-    selected = std::lower_bound(
-        logical_runs_.begin(), logical_runs_.end(), byte_offset,
-        [](const BidiSourceGlobalVisualRun &candidate, std::uint64_t offset) {
-          return candidate.byte_start < offset;
-        });
-    if (selected != logical_runs_.begin())
-      --selected;
-    else
-      selected = logical_runs_.end();
-  }
-  if (selected == logical_runs_.end() || byte_offset < selected->byte_start ||
-      byte_offset > selected->byte_end)
+  std::size_t logical_index = 0;
+  if (!find_logical_run_at_caret(byte_offset, affinity, &logical_index))
     return false;
-  return fill_public_run(
-      static_cast<std::size_t>(selected - logical_runs_.begin()), run);
+  const std::size_t visual_index = map_logical_to_visual(logical_index);
+  return fill_public_run(logical_index, visual_index, run);
 }
 
 }  // namespace plainroot::render::prototype::detail
