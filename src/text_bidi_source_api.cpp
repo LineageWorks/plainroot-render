@@ -4,6 +4,7 @@
 #include "text_bidi_source_edges.hpp"
 #include "text_bidi_source_full_fallback.hpp"
 #include "text_bidi_source_order.hpp"
+#include "text_bidi_source_visual_order.hpp"
 #include "text_bidi_weak_source_internal.hpp"
 #include "text_bidi_weak_window.hpp"
 
@@ -49,6 +50,16 @@ struct plainroot_render_text_bidi_source_window_v1 {
   std::uint64_t byte_offset = 0;
   std::uint64_t byte_length = 0;
   std::uint32_t status_override = PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK;
+};
+
+struct plainroot_render_text_bidi_source_visual_index_v1 {
+  const plainroot_render_text_bidi_source_analysis_v1 *analysis = nullptr;
+  std::unique_ptr<plainroot::render::prototype::detail::
+                      BidiSourceVisualOrderIndex>
+      implementation;
+  std::uint64_t maximum_retained_bytes = 0;
+  std::uint32_t status =
+      PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_INVALID_REQUEST;
 };
 
 namespace {
@@ -105,6 +116,36 @@ map_n0_status(BidiWeakN0IndexStatus status) noexcept {
     return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_BRACKET_STACK_LIMIT_REACHED;
   }
   return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_NOT_AVAILABLE;
+}
+
+std::uint32_t map_visual_index_status(
+    plainroot_render_text_bidi_source_status_v1 status) noexcept {
+  switch (status) {
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_OK;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_RESOURCE_LIMIT:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_RESOURCE_LIMIT;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CANCELLED:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_CANCELLED;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_CHANGED:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_SOURCE_CHANGED;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_STALE:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_STALE;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_READ_FAILED:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_READ_FAILED;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_SIZE:
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_WINDOW_TOO_LARGE:
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_FSI:
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_ISOLATES:
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_UNSUPPORTED_EMBEDDING_LEVELS:
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PARAGRAPH_SEPARATOR:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_UNSUPPORTED;
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST:
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_UTF8:
+  case PLAINROOT_RENDER_TEXT_BIDI_SOURCE_IN_PROGRESS:
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_INVALID_REQUEST;
+  }
+  return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_INVALID_REQUEST;
 }
 
 plainroot::render::prototype::detail::BidiSourceReadStatus
@@ -532,6 +573,106 @@ int plainroot_render_text_bidi_source_analysis_resolve_window_edges_v1(
         resolved_edges.following_resolved_level;
   }
   return 1;
+}
+
+plainroot_render_text_bidi_source_visual_index_v1 *
+plainroot_render_text_bidi_source_visual_index_create_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    std::uint64_t maximum_retained_bytes) {
+  if (analysis == nullptr)
+    return nullptr;
+  try {
+    auto index = std::make_unique<
+        plainroot_render_text_bidi_source_visual_index_v1>();
+    index->analysis = analysis;
+    index->maximum_retained_bytes = maximum_retained_bytes;
+
+    if (analysis->status != PLAINROOT_RENDER_TEXT_BIDI_SOURCE_OK) {
+      index->status = map_visual_index_status(analysis->status);
+    } else if (maximum_retained_bytes == 0 ||
+               maximum_retained_bytes >
+                   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_MAX_BYTES_V1) {
+      index->status =
+          PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_INVALID_REQUEST;
+    } else if (analysis->full_fallback != nullptr ||
+               analysis->n0_status !=
+                   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_COMPLETE) {
+      index->status =
+          PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_UNSUPPORTED;
+    } else {
+      index->implementation = std::make_unique<
+          plainroot::render::prototype::detail::BidiSourceVisualOrderIndex>(
+          &analysis->paragraph, &analysis->index, maximum_retained_bytes,
+          true);
+      index->status = index->implementation->status();
+    }
+    return index.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void plainroot_render_text_bidi_source_visual_index_destroy_v1(
+    plainroot_render_text_bidi_source_visual_index_v1 *index) {
+  delete index;
+}
+
+std::uint32_t plainroot_render_text_bidi_source_visual_index_advance_v1(
+    plainroot_render_text_bidi_source_visual_index_v1 *index,
+    std::uint32_t max_source_bytes) {
+  if (index == nullptr || max_source_bytes == 0)
+    return PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_INVALID_REQUEST;
+  if (index->implementation != nullptr) {
+    index->status = index->implementation->advance(max_source_bytes);
+  }
+  return index->status;
+}
+
+int plainroot_render_text_bidi_source_visual_index_get_metrics_v1(
+    const plainroot_render_text_bidi_source_visual_index_v1 *index,
+    plainroot_render_text_bidi_source_visual_index_metrics_v1 *metrics) {
+  if (index == nullptr || metrics == nullptr ||
+      metrics->struct_size != sizeof(*metrics))
+    return 0;
+  if (index->implementation != nullptr)
+    return index->implementation->get_metrics(metrics) ? 1 : 0;
+
+  const std::uint32_t struct_size = metrics->struct_size;
+  *metrics = {};
+  metrics->struct_size = struct_size;
+  metrics->status = index->status;
+  metrics->source_identity = index->analysis->source.identity;
+  metrics->source_revision = index->analysis->source.revision;
+  metrics->source_byte_length = index->analysis->source.byte_length;
+  metrics->maximum_retained_bytes = index->maximum_retained_bytes;
+  return 1;
+}
+
+int plainroot_render_text_bidi_source_visual_index_get_visual_run_v1(
+    const plainroot_render_text_bidi_source_visual_index_v1 *index,
+    std::uint64_t expected_identity, std::uint64_t expected_revision,
+    std::size_t visual_order,
+    plainroot_render_text_bidi_source_global_visual_run_v1 *run) {
+  if (index == nullptr || index->implementation == nullptr)
+    return 0;
+  return index->implementation->get_visual_run(expected_identity,
+                                               expected_revision, visual_order,
+                                               run)
+             ? 1
+             : 0;
+}
+
+int plainroot_render_text_bidi_source_visual_index_get_run_at_caret_v1(
+    const plainroot_render_text_bidi_source_visual_index_v1 *index,
+    std::uint64_t expected_identity, std::uint64_t expected_revision,
+    std::uint64_t byte_offset, std::uint32_t affinity,
+    plainroot_render_text_bidi_source_global_visual_run_v1 *run) {
+  if (index == nullptr || index->implementation == nullptr)
+    return 0;
+  return index->implementation->get_run_at_caret(
+             expected_identity, expected_revision, byte_offset, affinity, run)
+             ? 1
+             : 0;
 }
 
 void plainroot_render_text_bidi_source_window_destroy_v1(

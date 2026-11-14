@@ -58,6 +58,7 @@ render_library = library(
   'src/text_bidi_source_order.cpp',
   'src/text_bidi_source_full_fallback.cpp',
   'src/text_bidi_source_edges.cpp',
+  'src/text_bidi_source_visual_order.cpp',
   'src/text_bidi_source_api.cpp',
   dependencies: [harfbuzz_dep, fribidi_dep, icu_dep, icu_uc_dep],
   include_directories: include_directories('include', 'src'),
@@ -277,6 +278,17 @@ text_bidi_source_api_tests = executable(
 )
 test('C ABI for bounded file-backed bidi analysis', text_bidi_source_api_tests,
      timeout: 120)
+
+text_bidi_source_visual_order_tests = executable(
+  'plainroot-render-text-bidi-source-visual-order-tests',
+  'tests/text_bidi_source_visual_order_test.cpp',
+  dependencies: declare_dependency(
+    link_with: render_library,
+    include_directories: include_directories('include'),
+  ),
+)
+test('source-backed global bidi visual ordering',
+     text_bidi_source_visual_order_tests, timeout: 120)
 
 text_bidi_source_layout_tests = executable(
   'plainroot-render-text-bidi-source-layout-tests',

@@ -14,6 +14,8 @@ typedef struct plainroot_render_text_bidi_source_analysis_v1
     plainroot_render_text_bidi_source_analysis_v1;
 typedef struct plainroot_render_text_bidi_source_window_v1
     plainroot_render_text_bidi_source_window_v1;
+typedef struct plainroot_render_text_bidi_source_visual_index_v1
+    plainroot_render_text_bidi_source_visual_index_v1;
 
 typedef enum plainroot_render_text_bidi_source_status_v1 {
   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_INVALID_REQUEST = 0,
@@ -168,6 +170,47 @@ typedef struct plainroot_render_text_bidi_source_visual_run_v1 {
   uint32_t direction;
 } plainroot_render_text_bidi_source_visual_run_v1;
 
+typedef enum plainroot_render_text_bidi_source_visual_index_status_v1 {
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_INVALID_REQUEST = 0,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_IN_PROGRESS = 1,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_OK = 2,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_RESOURCE_LIMIT = 3,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_UNSUPPORTED = 4,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_CANCELLED = 5,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_SOURCE_CHANGED = 6,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_READ_FAILED = 7,
+  PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_STALE = 8,
+} plainroot_render_text_bidi_source_visual_index_status_v1;
+
+/* A run in global left-to-right visual order. byte_start/end remain in
+ * paragraph logical-byte coordinates. visual_order is the zero-based index
+ * returned by get_visual_run_v1. */
+typedef struct plainroot_render_text_bidi_source_global_visual_run_v1 {
+  uint32_t struct_size;
+  uint32_t resolved_level;
+  uint64_t byte_start;
+  uint64_t byte_end;
+  uint64_t visual_order;
+  uint32_t direction;
+} plainroot_render_text_bidi_source_global_visual_run_v1;
+
+typedef struct plainroot_render_text_bidi_source_visual_index_metrics_v1 {
+  uint32_t struct_size;
+  uint32_t status;
+  uint64_t source_identity;
+  uint64_t source_revision;
+  uint64_t source_byte_length;
+  uint64_t source_bytes_scanned;
+  uint64_t source_bytes_read;
+  uint64_t retained_capacity_bytes;
+  uint64_t maximum_retained_bytes;
+  uint64_t next_source_byte_offset;
+  size_t visual_run_count;
+} plainroot_render_text_bidi_source_visual_index_metrics_v1;
+
+#define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_MAX_BYTES_V1 \
+  (64u * 1024u * 1024u)
+
 /* Shape one bounded source window using the visual runs returned by the
  * source-backed bidi analyzer. The run list must cover the window exactly,
  * without gaps or overlaps, and every run boundary must be a grapheme
@@ -258,6 +301,44 @@ plainroot_render_text_bidi_source_analysis_resolve_window_edges_v1(
     uint64_t expected_identity, uint64_t expected_revision,
     uint64_t byte_offset, uint64_t byte_length,
     plainroot_render_text_bidi_source_window_edges_v1 *edges);
+/* Build a bounded global visual-order map from a completed source analysis.
+ * The source analysis must outlive this handle. The map is built in bounded
+ * logical windows by visual_index_advance_v1; max_source_bytes is a target
+ * batch size, and one UTF-8 code point may be processed beyond it. The map
+ * requires complete N0 bracket analysis and a supported bidi source. If its
+ * run map exceeds maximum_retained_bytes, it terminates with RESOURCE_LIMIT.
+ * The budget counts retained vector capacity, not allocator metadata. */
+PLAINROOT_RENDER_API plainroot_render_text_bidi_source_visual_index_v1 *
+plainroot_render_text_bidi_source_visual_index_create_v1(
+    const plainroot_render_text_bidi_source_analysis_v1 *analysis,
+    uint64_t maximum_retained_bytes);
+PLAINROOT_RENDER_API void
+plainroot_render_text_bidi_source_visual_index_destroy_v1(
+    plainroot_render_text_bidi_source_visual_index_v1 *index);
+PLAINROOT_RENDER_API uint32_t
+plainroot_render_text_bidi_source_visual_index_advance_v1(
+    plainroot_render_text_bidi_source_visual_index_v1 *index,
+    uint32_t max_source_bytes);
+PLAINROOT_RENDER_API int
+plainroot_render_text_bidi_source_visual_index_get_metrics_v1(
+    const plainroot_render_text_bidi_source_visual_index_v1 *index,
+    plainroot_render_text_bidi_source_visual_index_metrics_v1 *metrics);
+PLAINROOT_RENDER_API int
+plainroot_render_text_bidi_source_visual_index_get_visual_run_v1(
+    const plainroot_render_text_bidi_source_visual_index_v1 *index,
+    uint64_t expected_identity, uint64_t expected_revision,
+    size_t visual_order,
+    plainroot_render_text_bidi_source_global_visual_run_v1 *run);
+/* Find the run touching a caret in logical source coordinates. LEADING selects
+ * the run of the grapheme beginning at byte_offset; TRAILING selects the run
+ * of the grapheme ending there. The caller supplies a grapheme-boundary offset
+ * from a caret map produced for the same immutable source revision. */
+PLAINROOT_RENDER_API int
+plainroot_render_text_bidi_source_visual_index_get_run_at_caret_v1(
+    const plainroot_render_text_bidi_source_visual_index_v1 *index,
+    uint64_t expected_identity, uint64_t expected_revision,
+    uint64_t byte_offset, uint32_t affinity,
+    plainroot_render_text_bidi_source_global_visual_run_v1 *run);
 PLAINROOT_RENDER_API void plainroot_render_text_bidi_source_window_destroy_v1(
     plainroot_render_text_bidi_source_window_v1 *window);
 PLAINROOT_RENDER_API int plainroot_render_text_bidi_source_window_get_metrics_v1(
