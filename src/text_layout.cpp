@@ -17,6 +17,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -385,7 +386,9 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     uint32_t paragraph_direction =
         PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO,
     bool shaping_context_prevalidated = false,
-    bool bidi_direction_pre_resolved = false) {
+    bool bidi_direction_pre_resolved = false,
+    plainroot::render::text_detail::FontFallbackCache*
+        shared_font_fallback = nullptr) {
   if (context == nullptr || context->fonts.empty() || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
@@ -561,7 +564,13 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
           {source.value, source.byte_offset - item_offset, source.byte_length});
     }
 
-    plainroot::render::text_detail::FontFallbackCache font_fallback(context);
+    std::optional<plainroot::render::text_detail::FontFallbackCache>
+        local_font_fallback;
+    if (shared_font_fallback == nullptr) {
+      local_font_fallback.emplace(context);
+      shared_font_fallback = &*local_font_fallback;
+    }
+    auto& font_fallback = *shared_font_fallback;
     std::vector<VisualRun> runs;
     for (size_t first = 0; first < paragraph_codepoints.size();) {
       const bool rtl = FRIBIDI_LEVEL_IS_RTL(paragraph_levels[first]);
@@ -1076,11 +1085,13 @@ plainroot_render_text_layout* create_layout_with_source_bidi_run(
     const plainroot_render_text_layout_options_v1* options,
     const char* shaping_context_utf8,
     std::uint32_t shaping_context_utf8_length,
-    std::uint32_t shaping_context_item_offset) {
+    std::uint32_t shaping_context_item_offset,
+    plainroot::render::text_detail::FontFallbackCache& font_fallback) {
   return create_text_layout_with_context_v1(
       context, options, shaping_context_utf8, shaping_context_utf8_length,
       shaping_context_item_offset, false,
-      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, true, true);
+      PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO, true, true,
+      &font_fallback);
 }
 
 bool apply_text_layout_typography(

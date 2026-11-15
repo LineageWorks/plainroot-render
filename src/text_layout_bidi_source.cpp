@@ -1,6 +1,7 @@
 #include <plainroot/render/text_bidi_source_prototype.h>
 
 #include "text_internal.hpp"
+#include "text_font_fallback.hpp"
 #include "text_layout_internal.hpp"
 
 #include <unicode/ubrk.h>
@@ -218,6 +219,7 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
     for (const auto& font : context->fonts)
       weighted.fonts.push_back(plainroot_render_text_font_with_weight(
           font, options->base.font_weight));
+    plainroot::render::text_detail::FontFallbackCache font_fallback(&weighted);
 
     auto layout = std::make_unique<plainroot_render_text_layout>();
     layout->font = weighted.fonts.front();
@@ -263,7 +265,7 @@ plainroot_render_text_layout_create_bidi_source_window_v1(
               &weighted, &run_options,
               options->shaping_context_utf8,
               options->shaping_context_utf8_length,
-              shaping_item_offset),
+              shaping_item_offset, font_fallback),
           plainroot_render_text_layout_destroy);
       if (profile) {
         run_shape_ms +=

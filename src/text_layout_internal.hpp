@@ -4,8 +4,11 @@
 
 #include <cstdint>
 
-namespace plainroot::render::detail {
+namespace plainroot::render::text_detail {
+class FontFallbackCache;
+}
 
+namespace plainroot::render::detail {
 plainroot_render_text_layout* create_layout_with_shaping_context(
     const plainroot_render_text_context* context,
     const plainroot_render_text_layout_options_v1* options,
@@ -20,7 +23,8 @@ plainroot_render_text_layout* create_layout_with_source_bidi_run(
     const plainroot_render_text_layout_options_v1* options,
     const char* shaping_context_utf8,
     std::uint32_t shaping_context_utf8_length,
-    std::uint32_t shaping_context_item_offset);
+    std::uint32_t shaping_context_item_offset,
+    plainroot::render::text_detail::FontFallbackCache& font_fallback);
 
 bool apply_text_layout_typography(
     plainroot_render_text_layout* layout,
