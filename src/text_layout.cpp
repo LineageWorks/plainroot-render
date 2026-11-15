@@ -23,8 +23,14 @@
 
 namespace {
 
-using HbFont = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
 using HbBuffer = std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>;
+
+hb_buffer_t* reusable_shaping_buffer() {
+  thread_local HbBuffer buffer(hb_buffer_create(), hb_buffer_destroy);
+  if (buffer == nullptr) return nullptr;
+  hb_buffer_reset(buffer.get());
+  return buffer.get();
+}
 
 struct TextProfileMetrics {
   bool enabled = [] {
@@ -247,39 +253,26 @@ static plainroot_render_text_layout* create_shaped_layout(
     if (options->utf8_length != 0)
       layout->text.assign(options->utf8, options->utf8_length);
 
-    HbFont font(hb_font_create(layout->font->face), hb_font_destroy);
-    HbBuffer buffer(hb_buffer_create(), hb_buffer_destroy);
-    if (font.get() == hb_font_get_empty() ||
-        !hb_buffer_allocation_successful(buffer.get()))
+    hb_font_t *font = layout->font->shaping_font;
+    hb_buffer_t *buffer = reusable_shaping_buffer();
+    if (font == nullptr || font == hb_font_get_empty() || buffer == nullptr ||
+        !hb_buffer_allocation_successful(buffer))
       return nullptr;
-    hb_ot_font_set_funcs(font.get());
-    if (!layout->font->variations.empty()) {
-      std::vector<hb_variation_t> variations;
-      variations.reserve(layout->font->variations.size());
-      for (const auto& variation : layout->font->variations)
-        variations.push_back({variation.axis_tag, variation.value});
-      hb_font_set_variations(font.get(), variations.data(),
-                             static_cast<unsigned>(variations.size()));
-    }
 
     const auto upem = hb_face_get_upem(layout->font->face);
-    hb_font_set_scale(font.get(), static_cast<int>(upem),
-                      static_cast<int>(upem));
-    hb_buffer_set_direction(
-        buffer.get(), options->direction == PLAINROOT_RENDER_TEXT_LTR
-                          ? HB_DIRECTION_LTR
-                          : HB_DIRECTION_RTL);
+    hb_buffer_set_direction(buffer, options->direction == PLAINROOT_RENDER_TEXT_LTR
+                                        ? HB_DIRECTION_LTR
+                                        : HB_DIRECTION_RTL);
     if (options->script_tag != 0)
-      hb_buffer_set_script(
-          buffer.get(), hb_script_from_iso15924_tag(options->script_tag));
+      hb_buffer_set_script(buffer,
+                           hb_script_from_iso15924_tag(options->script_tag));
     // Explicit default avoids the process locale becoming a hidden input.
-    hb_buffer_set_language(
-        buffer.get(), hb_language_from_string(
-                          options->language != nullptr ? options->language
-                                                       : "und",
-                          -1));
-    hb_buffer_set_cluster_level(buffer.get(),
-                                HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
+    hb_buffer_set_language(buffer, hb_language_from_string(
+                                       options->language != nullptr
+                                           ? options->language
+                                           : "und",
+                                       -1));
+    hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
     const char *shape_text = shaping_context_utf8 != nullptr
                                  ? shaping_context_utf8
                                  : layout->text.data();
@@ -290,13 +283,13 @@ static plainroot_render_text_layout* create_shaped_layout(
     const uint32_t item_offset = shaping_context_utf8 != nullptr
                                      ? shaping_context_item_offset
                                      : 0;
-    hb_buffer_add_utf8(buffer.get(), shape_text,
+    hb_buffer_add_utf8(buffer, shape_text,
                        static_cast<int>(shape_text_length),
                        static_cast<int>(item_offset),
                        static_cast<int>(options->utf8_length));
-    hb_buffer_guess_segment_properties(buffer.get());
-    if (!hb_shape_full(font.get(), buffer.get(), nullptr, 0, nullptr) ||
-        !hb_buffer_allocation_successful(buffer.get()))
+    hb_buffer_guess_segment_properties(buffer);
+    if (!hb_shape_full(font, buffer, nullptr, 0, nullptr) ||
+        !hb_buffer_allocation_successful(buffer))
       return nullptr;
 
     const double scale = static_cast<double>(options->font_size) / upem;
@@ -304,14 +297,14 @@ static plainroot_render_text_layout* create_shaped_layout(
     metrics.struct_size = sizeof(metrics);
     metrics.font_size = options->font_size;
     hb_font_extents_t extents{};
-    hb_font_get_h_extents(font.get(), &extents);
+    hb_font_get_h_extents(font, &extents);
     metrics.ascent = static_cast<float>(extents.ascender * scale);
     metrics.descent = static_cast<float>(-static_cast<double>(extents.descender) * scale);
     metrics.line_gap = static_cast<float>(extents.line_gap * scale);
 
     unsigned count = 0;
-    const auto* infos = hb_buffer_get_glyph_infos(buffer.get(), &count);
-    const auto* positions = hb_buffer_get_glyph_positions(buffer.get(), nullptr);
+    const auto* infos = hb_buffer_get_glyph_infos(buffer, &count);
+    const auto* positions = hb_buffer_get_glyph_positions(buffer, nullptr);
     layout->glyphs.reserve(count);
     double pen_x = 0.0;
     double pen_y = 0.0;
@@ -340,7 +333,7 @@ static plainroot_render_text_layout* create_shaped_layout(
       layout->glyph_directions.push_back(options->direction);
 
       hb_glyph_extents_t ink{};
-      if (hb_font_get_glyph_extents(font.get(), glyph.glyph_id, &ink) &&
+      if (hb_font_get_glyph_extents(font, glyph.glyph_id, &ink) &&
           ink.width != 0 && ink.height != 0) {
         const double x0 = x + ink.x_bearing * scale;
         const double y0 = y - ink.y_bearing * scale;

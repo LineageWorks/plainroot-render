@@ -168,7 +168,7 @@ class BidiSourceVisualOrderIndex final {
     std::uint32_t byte_offset = 0;
     std::uint32_t encoded_offset = 0;
   };
-  static constexpr std::size_t kRunCheckpointStride = 256;
+  static constexpr std::size_t kRunCheckpointStride = 64;
   static constexpr std::size_t kRunsPerLevelBlock = 256;
 
   const BidiParagraphSource *source_ = nullptr;

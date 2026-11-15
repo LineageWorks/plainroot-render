@@ -71,6 +71,23 @@ std::shared_ptr<Font> create_font(
   }
 
   hb_face_make_immutable(font->face);
+  font->shaping_font = hb_font_create(font->face);
+  if (font->shaping_font == nullptr ||
+      font->shaping_font == hb_font_get_empty())
+    return {};
+  hb_ot_font_set_funcs(font->shaping_font);
+  if (!font->variations.empty()) {
+    std::vector<hb_variation_t> hb_variations;
+    hb_variations.reserve(font->variations.size());
+    for (const auto &variation : font->variations)
+      hb_variations.push_back({variation.axis_tag, variation.value});
+    hb_font_set_variations(font->shaping_font, hb_variations.data(),
+                           static_cast<unsigned>(hb_variations.size()));
+  }
+  const auto upem = hb_face_get_upem(font->face);
+  hb_font_set_scale(font->shaping_font, static_cast<int>(upem),
+                    static_cast<int>(upem));
+  hb_font_make_immutable(font->shaping_font);
   font->face_index = face_index;
   // Refuse identities after exhaustion instead of reusing a previous ID.
   auto id = next_font_id.load(std::memory_order_relaxed);

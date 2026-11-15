@@ -20,10 +20,12 @@ struct plainroot_render_text_font_data {
   std::vector<char> bytes;
   std::vector<plainroot_render_text_variation_v1> variations;
   hb_face_t* face = nullptr;
+  hb_font_t* shaping_font = nullptr;
   uint32_t face_index = 0;
   uint64_t id = 0;
 
   ~plainroot_render_text_font_data() {
+    if (shaping_font != nullptr) hb_font_destroy(shaping_font);
     if (face != nullptr) hb_face_destroy(face);
   }
 };
