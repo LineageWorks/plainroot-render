@@ -26,6 +26,14 @@ namespace {
 
 using HbBuffer = std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>;
 
+bool text_layout_profile_enabled() {
+  static const bool enabled = [] {
+    const char* value = std::getenv("PLAINROOT_PROFILE_TEXT_LAYOUT");
+    return value != nullptr && value[0] != '\0' && value[0] != '0';
+  }();
+  return enabled;
+}
+
 hb_buffer_t* reusable_shaping_buffer() {
   thread_local HbBuffer buffer(hb_buffer_create(), hb_buffer_destroy);
   if (buffer == nullptr) return nullptr;
@@ -389,6 +397,10 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     bool bidi_direction_pre_resolved = false,
     plainroot::render::text_detail::FontFallbackCache*
         shared_font_fallback = nullptr) {
+  using Clock = std::chrono::steady_clock;
+  const bool profile = options != nullptr && options->utf8_length >= 1024 &&
+                       text_layout_profile_enabled();
+  const auto layout_started = profile ? Clock::now() : Clock::time_point{};
   if (context == nullptr || context->fonts.empty() || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->utf8_length >
@@ -418,6 +430,10 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
        options->direction != PLAINROOT_RENDER_TEXT_RTL) ||
       !valid_run(options->utf8, options->utf8_length))
     return nullptr;
+  const double validation_ms = profile
+      ? std::chrono::duration<double, std::milli>(Clock::now() - layout_started)
+            .count()
+      : 0.0;
 
   if (options->utf8_length == 0)
     return create_shaped_layout(context->fonts.front(), options,
@@ -474,6 +490,10 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
                                       offset - start});
       paragraph_logical.push_back(static_cast<FriBidiChar>(value));
     }
+    const double decode_ms = profile
+        ? std::chrono::duration<double, std::milli>(Clock::now() - layout_started)
+                  .count() - validation_ms
+        : 0.0;
 
     const auto count = static_cast<FriBidiStrIndex>(paragraph_logical.size());
     std::vector<FriBidiStrIndex> paragraph_logical_to_visual(
@@ -497,6 +517,7 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
                            ? FRIBIDI_PAR_RTL
                            : FRIBIDI_PAR_LTR;
     }
+    const auto bidi_started = profile ? Clock::now() : Clock::time_point{};
     if (bidi_direction_pre_resolved) {
       const bool rtl = options->direction == PLAINROOT_RENDER_TEXT_RTL;
       base_direction = rtl ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
@@ -511,7 +532,12 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
                    paragraph_levels.data()) == 0) {
       return nullptr;
     }
+    const double bidi_ms = profile
+        ? std::chrono::duration<double, std::milli>(Clock::now() - bidi_started)
+              .count()
+        : 0.0;
 
+    const auto runs_started = profile ? Clock::now() : Clock::time_point{};
     const uint32_t resolved_direction = base_direction == FRIBIDI_PAR_RTL
                                             ? PLAINROOT_RENDER_TEXT_RTL
                                             : PLAINROOT_RENDER_TEXT_LTR;
@@ -648,16 +674,39 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     std::sort(runs.begin(), runs.end(), [](const auto& left, const auto& right) {
       return left.visual_first < right.visual_first;
     });
+    const double run_selection_ms = profile
+        ? std::chrono::duration<double, std::milli>(Clock::now() - runs_started)
+              .count()
+        : 0.0;
 
     if (runs.size() == 1 && !runs.front().rtl &&
         resolved_direction == PLAINROOT_RENDER_TEXT_LTR) {
       auto run_options = *options;
       run_options.direction = PLAINROOT_RENDER_TEXT_LTR;
       run_options.script_tag = runs.front().script_tag;
+      const auto shaping_started = profile ? Clock::now() : Clock::time_point{};
       auto *layout = create_shaped_layout(
           context->fonts[runs.front().font_index], &run_options,
           shaping_context_utf8, shaping_context_utf8_length,
           shaping_context_item_offset);
+      if (profile) {
+        const double shaping_ms = std::chrono::duration<double, std::milli>(
+                                      Clock::now() - shaping_started)
+                                      .count();
+        const double total_ms = std::chrono::duration<double, std::milli>(
+                                    Clock::now() - layout_started)
+                                    .count();
+        std::fprintf(stderr,
+                     "plainroot-render-profile op=text-layout "
+                     "bytes=%u context_bytes=%u codepoints=%zu runs=%zu "
+                     "path=single validation_ms=%.3f decode_ms=%.3f "
+                     "bidi_ms=%.3f run_selection_ms=%.3f shaping_ms=%.3f "
+                     "total_ms=%.3f\n",
+                     options->utf8_length, shaping_context_utf8_length,
+                     paragraph_codepoints.size(), runs.size(), validation_ms,
+                     decode_ms, bidi_ms, run_selection_ms, shaping_ms,
+                     total_ms);
+      }
       if (layout != nullptr) {
         layout->has_preceding_bidi_boundary =
             has_preceding_opposite_direction;
@@ -687,6 +736,7 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     float ink_right = 0.0F;
     float ink_bottom = 0.0F;
     bool have_ink = false;
+    const auto shaping_started = profile ? Clock::now() : Clock::time_point{};
     for (const auto& run : runs) {
       const size_t byte_start = codepoints[run.first].byte_offset;
       const size_t byte_end = codepoints[run.end - 1].byte_offset +
@@ -749,6 +799,10 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
       line_gap = std::max(line_gap, shaped->metrics.line_gap);
       visual_x += run_width;
     }
+    const double shaping_ms = profile
+        ? std::chrono::duration<double, std::milli>(Clock::now() - shaping_started)
+              .count()
+        : 0.0;
 
     layout->metrics.advance_x = visual_x;
     layout->metrics.ascent = ascent;
@@ -758,6 +812,20 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
     layout->metrics.ink_y = have_ink ? ink_top : 0.0F;
     layout->metrics.ink_width = have_ink ? ink_right - ink_left : 0.0F;
     layout->metrics.ink_height = have_ink ? ink_bottom - ink_top : 0.0F;
+    if (profile) {
+      const double total_ms = std::chrono::duration<double, std::milli>(
+                                  Clock::now() - layout_started)
+                                  .count();
+      std::fprintf(stderr,
+                   "plainroot-render-profile op=text-layout "
+                   "bytes=%u context_bytes=%u codepoints=%zu runs=%zu "
+                   "path=multi validation_ms=%.3f decode_ms=%.3f "
+                   "bidi_ms=%.3f run_selection_ms=%.3f shaping_ms=%.3f "
+                   "total_ms=%.3f\n",
+                   options->utf8_length, shaping_context_utf8_length,
+                   paragraph_codepoints.size(), runs.size(), validation_ms,
+                   decode_ms, bidi_ms, run_selection_ms, shaping_ms, total_ms);
+    }
     return layout.release();
   } catch (...) {
     return nullptr;
