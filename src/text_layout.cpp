@@ -1099,8 +1099,8 @@ int plainroot_render_text_layout_glyph_font_v2(
   const size_t font_index = layout->glyph_font_indices[index];
   if (font_index >= layout->fonts.size()) return 0;
   const auto& source = layout->fonts[font_index];
-  *font = {sizeof(*font), source->id, source->bytes.data(),
-           source->bytes.size(), source->face_index,
+  *font = {sizeof(*font), source->id, source->bytes->data(),
+           source->bytes->size(), source->face_index,
            source->variations.data(), source->variations.size()};
   return 1;
 }
@@ -1110,8 +1110,8 @@ int plainroot_render_text_layout_font_v1(
     plainroot_render_text_font_v1* font) {
   if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font))
     return 0;
-  *font = {sizeof(*font), layout->font->id, layout->font->bytes.data(),
-           layout->font->bytes.size(), layout->font->face_index};
+  *font = {sizeof(*font), layout->font->id, layout->font->bytes->data(),
+           layout->font->bytes->size(), layout->font->face_index};
   return 1;
 }
 
@@ -1120,8 +1120,8 @@ int plainroot_render_text_layout_font_v2(
     plainroot_render_text_font_v2* font) {
   if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font))
     return 0;
-  *font = {sizeof(*font), layout->font->id, layout->font->bytes.data(),
-           layout->font->bytes.size(), layout->font->face_index,
+  *font = {sizeof(*font), layout->font->id, layout->font->bytes->data(),
+           layout->font->bytes->size(), layout->font->face_index,
            layout->font->variations.data(), layout->font->variations.size()};
   return 1;
 }

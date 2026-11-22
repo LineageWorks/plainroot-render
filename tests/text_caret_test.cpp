@@ -226,6 +226,26 @@ void check_rtl_grapheme_offsets(plainroot_render_text_context* context) {
       "mixed RTL carets include only exact Arabic/Hebrew grapheme boundaries");
 }
 
+void check_shared_font_storage(plainroot_render_text_context* original,
+                               const std::vector<char>& font_bytes) {
+  auto copy = font_bytes;
+  auto independent = create_context(copy);
+  auto first = create_layout(original, "First", PLAINROOT_RENDER_TEXT_LTR, "en");
+  auto second = create_layout(independent.get(), "Second", PLAINROOT_RENDER_TEXT_LTR, "en");
+  independent.reset();
+  std::fill(copy.begin(), copy.end(), '\0');
+  plainroot_render_text_font_v1 a{}, b{};
+  a.struct_size = sizeof(a);
+  b.struct_size = sizeof(b);
+  if (!check(plainroot_render_text_layout_font_v1(first.get(), &a) &&
+                 plainroot_render_text_layout_font_v1(second.get(), &b),
+             "independent layouts retain their rasterization sources"))
+    return;
+  check(a.data == b.data && a.font_id != b.font_id && b.data_size == font_bytes.size() &&
+            std::equal(font_bytes.begin(), font_bytes.end(), static_cast<const char*>(b.data)),
+        "contexts share identical immutable font bytes and keep independent font identities");
+}
+
 }  // namespace
 
 int main() {
@@ -238,6 +258,7 @@ int main() {
   check(context != nullptr, "creates a text context from the test font");
   if (!context) return 1;
 
+  check_shared_font_storage(context.get(), font_bytes);
   check_grapheme_boundaries(context.get());
   check_bidi_affinity(context.get());
   check_rtl_grapheme_offsets(context.get());

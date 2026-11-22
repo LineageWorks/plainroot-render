@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -26,21 +27,39 @@ bool valid_axis_tag(uint32_t tag) {
   return true;
 }
 
-std::shared_ptr<Font> create_font(
-    const void *font_data, size_t font_data_size, uint32_t face_index,
-    const plainroot_render_text_variation_v1 *variations,
-    size_t variation_count) {
-  if (!font_data || font_data_size == 0 ||
-      font_data_size > std::numeric_limits<unsigned>::max() ||
-      variation_count > std::numeric_limits<unsigned>::max() ||
-      (variation_count != 0 && variations == nullptr))
-    return {};
+using FontBytes = std::vector<char>;
 
+std::shared_ptr<const FontBytes> share_font_bytes(std::string_view source) {
+  struct Entry {
+    size_t hash;
+    std::weak_ptr<const FontBytes> bytes;
+  };
+  static std::mutex mutex;
+  static std::vector<Entry> sources;
+  constexpr size_t maximum_entries = 64;
+  const auto hash = std::hash<std::string_view>{}(source);
+  const std::lock_guard lock(mutex);
+  std::erase_if(sources, [](const auto &entry) { return entry.bytes.expired(); });
+  for (const auto &entry : sources) {
+    if (entry.hash != hash) continue;
+    auto bytes = entry.bytes.lock();
+    if (bytes && source == std::string_view(bytes->data(), bytes->size()))
+      return bytes;
+  }
+  auto copy = std::make_shared<const FontBytes>(source.begin(), source.end());
+  // Entries never keep font data alive. Bound metadata even if every face is in use.
+  if (sources.size() == maximum_entries) sources.erase(sources.begin());
+  sources.push_back({hash, copy});
+  return copy;
+}
+
+std::shared_ptr<Font> create_font_from_bytes(
+    std::shared_ptr<const FontBytes> bytes, uint32_t face_index,
+    const plainroot_render_text_variation_v1 *variations, size_t variation_count) {
   auto font = std::make_shared<Font>();
-  const auto *begin = static_cast<const char *>(font_data);
-  font->bytes.assign(begin, begin + font_data_size);
+  font->bytes = std::move(bytes);
   auto *blob = hb_blob_create_or_fail(
-      font->bytes.data(), static_cast<unsigned>(font->bytes.size()),
+      font->bytes->data(), static_cast<unsigned>(font->bytes->size()),
       HB_MEMORY_MODE_READONLY, nullptr, nullptr);
   if (blob == nullptr) return {};
   if (face_index >= hb_face_count(blob)) {
@@ -98,6 +117,18 @@ std::shared_ptr<Font> create_font(
   font->id = id;
   return font;
 }
+
+std::shared_ptr<Font> create_font(
+    const void *font_data, size_t font_data_size, uint32_t face_index,
+    const plainroot_render_text_variation_v1 *variations, size_t variation_count) {
+  if (!font_data || font_data_size == 0 ||
+      font_data_size > std::numeric_limits<unsigned>::max() ||
+      variation_count > std::numeric_limits<unsigned>::max() ||
+      (variation_count != 0 && variations == nullptr))
+    return {};
+  auto bytes = share_font_bytes({static_cast<const char *>(font_data), font_data_size});
+  return create_font_from_bytes(std::move(bytes), face_index, variations, variation_count);
+}
 }  // namespace
 
 std::shared_ptr<const plainroot_render_text_font_data>
@@ -117,9 +148,8 @@ plainroot_render_text_font_with_weight(
   if (existing != variations.end() && existing->value == value) return font;
   if (existing == variations.end()) variations.push_back({weight_tag, value});
   else existing->value = value;
-  auto weighted = create_font(font->bytes.data(), font->bytes.size(),
-                              font->face_index, variations.data(),
-                              variations.size());
+  auto weighted = create_font_from_bytes(font->bytes, font->face_index,
+                                         variations.data(), variations.size());
   return weighted ? weighted : font;
 }
 

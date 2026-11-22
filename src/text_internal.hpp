@@ -17,7 +17,7 @@ struct plainroot_render_text_caret_stop_data {
 };
 
 struct plainroot_render_text_font_data {
-  std::vector<char> bytes;
+  std::shared_ptr<const std::vector<char>> bytes;
   std::vector<plainroot_render_text_variation_v1> variations;
   hb_face_t* face = nullptr;
   hb_font_t* shaping_font = nullptr;
