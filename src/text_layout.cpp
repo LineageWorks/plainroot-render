@@ -1052,6 +1052,21 @@ plainroot_render_text_layout* plainroot_render_text_layout_create_v7(
   }
 }
 
+plainroot_render_text_layout* plainroot_render_text_layout_create_glyph_view_v1(
+    const plainroot_render_text_layout* layout, size_t first_glyph, size_t glyph_count) {
+  const size_t available = plainroot_render_text_layout_glyph_count(layout);
+  if (!glyph_count || first_glyph > available || glyph_count > available - first_glyph)
+    return nullptr;
+  if (first_glyph == 0 && glyph_count == available)
+    return plainroot_render_text_layout_retain(layout);
+  auto* view = new (std::nothrow) plainroot_render_text_layout;
+  if (!view) return nullptr;
+  view->glyph_source = plainroot_render_text_layout_retain(text_layout_source(layout));
+  view->first_glyph = layout->first_glyph + first_glyph;
+  view->glyph_view_count = glyph_count;
+  return view;
+}
+
 plainroot_render_text_layout* plainroot_render_text_layout_retain(
     const plainroot_render_text_layout* layout) {
   if (layout != nullptr)
@@ -1071,22 +1086,24 @@ int plainroot_render_text_layout_metrics_v1(
   if (layout == nullptr || metrics == nullptr ||
       metrics->struct_size != sizeof(*metrics))
     return 0;
-  *metrics = layout->metrics;
+  *metrics = text_layout_source(layout)->metrics;
   return 1;
 }
 
 size_t plainroot_render_text_layout_glyph_count(
     const plainroot_render_text_layout* layout) {
-  return layout != nullptr ? layout->glyphs.size() : 0;
+  if (layout == nullptr) return 0;
+  return layout->glyph_source ? layout->glyph_view_count : layout->glyphs.size();
 }
 
 int plainroot_render_text_layout_glyph_v1(
     const plainroot_render_text_layout* layout, size_t index,
     plainroot_render_text_glyph_v1* glyph) {
   if (layout == nullptr || glyph == nullptr ||
-      glyph->struct_size != sizeof(*glyph) || index >= layout->glyphs.size())
+      glyph->struct_size != sizeof(*glyph) ||
+      index >= plainroot_render_text_layout_glyph_count(layout))
     return 0;
-  *glyph = layout->glyphs[index];
+  *glyph = text_layout_source(layout)->glyphs[layout->first_glyph + index];
   return 1;
 }
 
@@ -1094,8 +1111,11 @@ int plainroot_render_text_layout_glyph_font_v2(
     const plainroot_render_text_layout* layout, size_t index,
     plainroot_render_text_font_v2* font) {
   if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font) ||
-      index >= layout->glyph_font_indices.size())
+      index >= plainroot_render_text_layout_glyph_count(layout))
     return 0;
+  index += layout->first_glyph;
+  layout = text_layout_source(layout);
+  if (index >= layout->glyph_font_indices.size()) return 0;
   const size_t font_index = layout->glyph_font_indices[index];
   if (font_index >= layout->fonts.size()) return 0;
   const auto& source = layout->fonts[font_index];
@@ -1110,6 +1130,7 @@ int plainroot_render_text_layout_font_v1(
     plainroot_render_text_font_v1* font) {
   if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font))
     return 0;
+  layout = text_layout_source(layout);
   *font = {sizeof(*font), layout->font->id, layout->font->bytes->data(),
            layout->font->bytes->size(), layout->font->face_index};
   return 1;
@@ -1120,6 +1141,7 @@ int plainroot_render_text_layout_font_v2(
     plainroot_render_text_font_v2* font) {
   if (layout == nullptr || font == nullptr || font->struct_size != sizeof(*font))
     return 0;
+  layout = text_layout_source(layout);
   *font = {sizeof(*font), layout->font->id, layout->font->bytes->data(),
            layout->font->bytes->size(), layout->font->face_index,
            layout->font->variations.data(), layout->font->variations.size()};
@@ -1128,6 +1150,7 @@ int plainroot_render_text_layout_font_v2(
 
 const char* plainroot_render_text_layout_utf8(
     const plainroot_render_text_layout* layout, uint32_t* length) {
+  layout = text_layout_source(layout);
   if (length != nullptr)
     *length = layout != nullptr ? static_cast<uint32_t>(layout->text.size()) : 0;
   return layout != nullptr ? layout->text.c_str() : nullptr;

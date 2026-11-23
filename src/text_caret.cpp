@@ -477,6 +477,7 @@ extern "C" {
 
 size_t plainroot_render_text_layout_caret_stop_count_v1(
     const plainroot_render_text_layout *layout) {
+  layout = text_layout_source(layout);
   return plainroot_render_text_ensure_caret_map(layout)
              ? layout->caret_stops.size()
              : 0;
@@ -485,6 +486,7 @@ size_t plainroot_render_text_layout_caret_stop_count_v1(
 int plainroot_render_text_layout_caret_stop_v1(
     const plainroot_render_text_layout *layout, size_t index,
     plainroot_render_text_caret_stop_v1 *stop) {
+  layout = text_layout_source(layout);
   if (!plainroot_render_text_ensure_caret_map(layout) || stop == nullptr ||
       stop->struct_size != sizeof(*stop) || index >= layout->caret_stops.size())
     return 0;
@@ -496,6 +498,7 @@ int plainroot_render_text_layout_caret_stop_v1(
 int plainroot_render_text_layout_hit_test_v1(
     const plainroot_render_text_layout *layout, float x,
     plainroot_render_text_caret_stop_v1 *stop) {
+  layout = text_layout_source(layout);
   if (!plainroot_render_text_ensure_caret_map(layout) || stop == nullptr ||
       stop->struct_size != sizeof(*stop) || !std::isfinite(x) ||
       layout->caret_stops.empty())

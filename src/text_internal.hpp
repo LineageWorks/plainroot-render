@@ -69,7 +69,19 @@ struct plainroot_render_text_layout {
   mutable std::once_flag caret_map_once;
   mutable bool caret_map_ready = false;
   mutable std::vector<plainroot_render_text_caret_stop_data> caret_stops;
+  plainroot_render_text_layout* glyph_source = nullptr;
+  size_t first_glyph = 0;
+  size_t glyph_view_count = 0;
+
+  ~plainroot_render_text_layout() {
+    plainroot_render_text_layout_destroy(glyph_source);
+  }
 };
+
+inline const plainroot_render_text_layout* text_layout_source(
+    const plainroot_render_text_layout* layout) {
+  return layout && layout->glyph_source ? layout->glyph_source : layout;
+}
 
 struct plainroot_render_text_paragraph_layout {
   struct Fragment {

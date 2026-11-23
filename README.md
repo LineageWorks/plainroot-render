@@ -140,6 +140,11 @@ original buffers and context. Layout references can be retained by command
 lists and submitted frames. The v2 font query exposes the same copied variation
 coordinates to render backends so glyph rasterization matches shaping.
 
+Use `plainroot_render_text_layout_create_glyph_view_v1` to paint consecutive
+glyphs with a separate color while preserving their shaped positions. A view
+retains the layout and shares its text, font data, metrics, and caret map.
+Glyph indices in nested views are relative to the parent view.
+
 The layout exposes positioned glyph IDs, UTF-8 byte clusters, advance and font
 metrics, and a union of ink bounds. Its font query exposes the exact font bytes
 and face index, with a process-local identity for raster caches. Renderers draw

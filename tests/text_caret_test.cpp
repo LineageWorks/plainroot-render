@@ -246,6 +246,37 @@ void check_shared_font_storage(plainroot_render_text_context* original,
         "contexts share identical immutable font bytes and keep independent font identities");
 }
 
+void check_glyph_views(plainroot_render_text_context* context) {
+  auto source = create_layout(context, "é abc", PLAINROOT_RENDER_TEXT_LTR, "en");
+  if (!check(plainroot_render_text_layout_glyph_count(source.get()) >= 4,
+             "shape the glyph view fixture")) return;
+  using Glyph = plainroot_render_text_glyph_v1;
+  Glyph expected{sizeof(Glyph), 0, 0, 0, 0, 0, 0};
+  if (!check(plainroot_render_text_layout_glyph_v1(source.get(), 2, &expected),
+             "read the original glyph")) return;
+  const auto carets = plainroot_render_text_layout_caret_stop_count_v1(source.get());
+  Layout outer(plainroot_render_text_layout_create_glyph_view_v1(source.get(), 1, 3));
+  Layout inner(plainroot_render_text_layout_create_glyph_view_v1(outer.get(), 1, 1));
+  Layout invalid(plainroot_render_text_layout_create_glyph_view_v1(outer.get(), 2, 2));
+  check(!invalid, "reject glyph ranges outside a view");
+  source.reset();
+  outer.reset();
+  plainroot_render_text_font_v2 font{};
+  font.struct_size = sizeof(font);
+  Glyph actual{sizeof(Glyph), 0, 0, 0, 0, 0, 0};
+  check(plainroot_render_text_layout_glyph_count(inner.get()) == 1 &&
+            plainroot_render_text_layout_glyph_v1(inner.get(), 0, &actual) &&
+            actual.glyph_id == expected.glyph_id && actual.cluster == expected.cluster &&
+            actual.x == expected.x && actual.y == expected.y &&
+            plainroot_render_text_layout_glyph_font_v2(inner.get(), 0, &font) &&
+            font.data_size > 0,
+        "a nested glyph view retains the original positioned glyph and font");
+  const char* text = plainroot_render_text_layout_utf8(inner.get(), nullptr);
+  check(text && std::string_view(text) == "é abc" &&
+            carets > 0 && plainroot_render_text_layout_caret_stop_count_v1(inner.get()) == carets,
+        "a glyph view retains the complete source and caret map");
+}
+
 }  // namespace
 
 int main() {
@@ -259,6 +290,7 @@ int main() {
   if (!context) return 1;
 
   check_shared_font_storage(context.get(), font_bytes);
+  check_glyph_views(context.get());
   check_grapheme_boundaries(context.get());
   check_bidi_affinity(context.get());
   check_rtl_grapheme_offsets(context.get());

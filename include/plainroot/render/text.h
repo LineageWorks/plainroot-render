@@ -627,6 +627,15 @@ PLAINROOT_RENDER_API plainroot_render_text_layout*
 plainroot_render_text_layout_create_v8(
     const plainroot_render_text_context* context,
     const plainroot_render_text_layout_options_v8* options);
+/* Create an independently retained view for drawing consecutive glyphs in
+ * their original positions. The view shares source text, metrics, caret stops,
+ * and fonts. Only glyph enumeration is restricted. Indices are relative to
+ * the supplied layout, including when it is already a view. Returns NULL
+ * for an empty or out-of-bounds range, or on allocation failure. */
+PLAINROOT_RENDER_API plainroot_render_text_layout *
+plainroot_render_text_layout_create_glyph_view_v1(
+    const plainroot_render_text_layout *layout,
+    size_t first_glyph, size_t glyph_count);
 /* Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(
