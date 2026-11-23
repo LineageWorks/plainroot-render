@@ -9,12 +9,20 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace {
+
+struct Run {
+  std::string_view text;
+  const plainroot_render_text_context* context;
+  float weight;
+};
 
 struct Token {
   size_t run_index = 0;
@@ -76,17 +84,32 @@ bool is_break_space(uint32_t codepoint) {
          codepoint == 0x205f || codepoint == 0x3000;
 }
 
-bool collect_tokens(const plainroot_render_text_context* context,
-                    const plainroot_render_text_paragraph_options_v2* options,
-                    const plainroot_render_text_run_v1* runs, size_t run_count,
-                    std::vector<Token>* tokens) {
-  for (size_t run_index = 0; run_index < run_count; ++run_index) {
+bool shape_token(Token& token, const Run& run,
+                 const plainroot_render_text_paragraph_options_v2& options) {
+  const auto part = run.text.substr(token.offset, token.length);
+  plainroot_render_text_layout_options_v2 layout_options{};
+  layout_options.struct_size = sizeof(layout_options);
+  layout_options.base.struct_size = sizeof(layout_options.base);
+  layout_options.base.utf8 = part.data();
+  layout_options.base.utf8_length = static_cast<uint32_t>(part.size());
+  layout_options.base.font_size = options.base.font_size;
+  layout_options.base.direction = options.base.direction;
+  layout_options.base.script_tag = options.base.script_tag;
+  layout_options.base.language = options.base.language;
+  layout_options.font_weight = run.weight;
+  layout_options.letter_spacing = options.letter_spacing;
+  layout_options.line_height = options.line_height;
+  token.layout = plainroot_render_text_layout_create_v2(run.context, &layout_options);
+  token.metrics.struct_size = sizeof(token.metrics);
+  return token.layout != nullptr &&
+      plainroot_render_text_layout_metrics_v1(token.layout, &token.metrics);
+}
+
+bool collect_tokens(const plainroot_render_text_paragraph_options_v2& options,
+                    std::span<const Run> runs, std::vector<Token>* tokens) {
+  for (size_t run_index = 0; run_index < runs.size(); ++run_index) {
     const auto& run = runs[run_index];
-    if (run.struct_size != sizeof(run) ||
-        (run.utf8_length != 0 && run.utf8 == nullptr))
-      return false;
-    const std::string_view text(run.utf8 == nullptr ? "" : run.utf8,
-                                run.utf8_length);
+    const auto text = run.text;
     size_t offset = 0;
     while (offset < text.size()) {
       const size_t start = offset;
@@ -118,30 +141,7 @@ bool collect_tokens(const plainroot_render_text_context* context,
       token.offset = start;
       token.length = end - start;
       token.whitespace = whitespace;
-      if (!whitespace) {
-        std::string_view part = text.substr(token.offset, token.length);
-        plainroot_render_text_layout_options_v2 layout_options{};
-        layout_options.struct_size = sizeof(layout_options);
-        layout_options.base.struct_size = sizeof(layout_options.base);
-        layout_options.base.utf8 = part.data();
-        layout_options.base.utf8_length = static_cast<uint32_t>(part.size());
-        layout_options.base.font_size = options->base.font_size;
-        layout_options.base.direction = options->base.direction;
-        layout_options.base.script_tag = options->base.script_tag;
-        layout_options.base.language = options->base.language;
-        layout_options.font_weight = options->font_weight;
-        layout_options.letter_spacing = options->letter_spacing;
-        layout_options.line_height = options->line_height;
-        token.layout = plainroot_render_text_layout_create_v2(context,
-                                                               &layout_options);
-        if (token.layout == nullptr) return false;
-        token.metrics.struct_size = sizeof(token.metrics);
-        if (!plainroot_render_text_layout_metrics_v1(token.layout,
-                                                   &token.metrics)) {
-          plainroot_render_text_layout_destroy(token.layout);
-          return false;
-        }
-      }
+      if (!whitespace && !shape_token(token, run, options)) return false;
       tokens->push_back(std::move(token));
       offset = end;
     }
@@ -152,7 +152,7 @@ bool collect_tokens(const plainroot_render_text_context* context,
 void finish_line(plainroot_render_text_paragraph_layout* paragraph,
                  std::vector<Token>* current, float line_spacing,
                  const plainroot_render_text_metrics_v1& empty_metrics,
-                 const plainroot_render_text_run_v1* runs, uint32_t direction,
+                 std::span<const Run> runs, uint32_t direction,
                  float max_width) {
   float ascent = empty_metrics.ascent;
   float descent = empty_metrics.descent;
@@ -177,7 +177,7 @@ void finish_line(plainroot_render_text_paragraph_layout* paragraph,
     const auto& token = (*current)[token_index];
     const auto& source = runs[token.run_index];
     const size_t start = logical_text.size();
-    logical_text.append(source.utf8 + token.offset, token.length);
+    logical_text.append(source.text.substr(token.offset, token.length));
     size_t offset = start;
     const size_t end = logical_text.size();
     while (offset < end) {
@@ -247,19 +247,15 @@ void finish_line(plainroot_render_text_paragraph_layout* paragraph,
   current->clear();
 }
 
-}  // namespace
-
-extern "C" {
-
-plainroot_render_text_paragraph_layout*
-plainroot_render_text_paragraph_layout_create_v2(
+template<class SourceRun>
+plainroot_render_text_paragraph_layout* create_paragraph(
     const plainroot_render_text_context* context,
     const plainroot_render_text_paragraph_options_v2* options,
-    const plainroot_render_text_run_v1* runs, size_t run_count) {
+    const SourceRun* input, size_t run_count) {
   if (context == nullptr || options == nullptr ||
       options->struct_size != sizeof(*options) ||
       options->base.struct_size != sizeof(options->base) ||
-      (run_count != 0 && runs == nullptr) ||
+      (run_count != 0 && input == nullptr) ||
       !std::isfinite(options->base.max_width) || options->base.max_width < 0.0F ||
       !std::isfinite(options->base.font_size) || options->base.font_size <= 0.0F ||
       options->base.font_size > 4096.0F ||
@@ -274,8 +270,30 @@ plainroot_render_text_paragraph_layout_create_v2(
        options->base.direction != PLAINROOT_RENDER_TEXT_RTL))
     return nullptr;
   try {
+    std::vector<Run> runs;
+    runs.reserve(run_count);
+    for (size_t index = 0; index < run_count; ++index) {
+      const auto& source = input[index];
+      if (source.struct_size != sizeof(source)) return nullptr;
+      Run run{{}, context, options->font_weight};
+      const auto& base = [&]() -> const plainroot_render_text_run_v1& {
+        if constexpr (std::is_same_v<SourceRun, plainroot_render_text_run_v2>) {
+          if (source.context != nullptr) run.context = source.context;
+          if (source.font_weight != 0) run.weight = source.font_weight;
+          return source.base;
+        } else {
+          return source;
+        }
+      }();
+      if (base.struct_size != sizeof(base) ||
+          (base.utf8_length != 0 && base.utf8 == nullptr) ||
+          !std::isfinite(run.weight) || run.weight < 1.0F || run.weight > 1000.0F)
+        return nullptr;
+      run.text = {base.utf8 == nullptr ? "" : base.utf8, base.utf8_length};
+      runs.push_back(run);
+    }
     std::vector<Token> tokens;
-    if (!collect_tokens(context, options, runs, run_count, &tokens))
+    if (!collect_tokens(*options, runs, &tokens))
       return nullptr;
     plainroot_render_text_layout_options_v2 empty_options{};
     empty_options.struct_size = sizeof(empty_options);
@@ -327,32 +345,7 @@ plainroot_render_text_paragraph_layout_create_v2(
       if (token.whitespace) {
         // Shape spaces with the same contract as words so their width follows
         // the selected font. Whitespace-only input still produces line boxes.
-        const auto& run = runs[token.run_index];
-        std::string_view part(run.utf8 + token.offset, token.length);
-        plainroot_render_text_layout_options_v2 layout_options{};
-        layout_options.struct_size = sizeof(layout_options);
-        layout_options.base.struct_size = sizeof(layout_options.base);
-        layout_options.base.utf8 = part.data();
-        layout_options.base.utf8_length = static_cast<uint32_t>(part.size());
-        layout_options.base.font_size = options->base.font_size;
-        layout_options.base.direction = options->base.direction;
-        layout_options.base.script_tag = options->base.script_tag;
-        layout_options.base.language = options->base.language;
-        layout_options.font_weight = options->font_weight;
-        layout_options.letter_spacing = options->letter_spacing;
-        layout_options.line_height = options->line_height;
-        token.layout = plainroot_render_text_layout_create_v2(context,
-                                                               &layout_options);
-        if (token.layout == nullptr) {
-          discard_pending();
-          return nullptr;
-        }
-        token.metrics.struct_size = sizeof(token.metrics);
-        if (!plainroot_render_text_layout_metrics_v1(token.layout,
-                                                   &token.metrics)) {
-          discard_pending();
-          return nullptr;
-        }
+        if (!shape_token(token, runs[token.run_index], *options)) return nullptr;
         pending_space.push_back(std::move(token));
         continue;
       }
@@ -390,6 +383,26 @@ plainroot_render_text_paragraph_layout_create_v2(
   } catch (...) {
     return nullptr;
   }
+}
+
+}  // namespace
+
+extern "C" {
+
+plainroot_render_text_paragraph_layout*
+plainroot_render_text_paragraph_layout_create_v3(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_paragraph_options_v2* options,
+    const plainroot_render_text_run_v2* runs, size_t run_count) {
+  return create_paragraph(context, options, runs, run_count);
+}
+
+plainroot_render_text_paragraph_layout*
+plainroot_render_text_paragraph_layout_create_v2(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_paragraph_options_v2* options,
+    const plainroot_render_text_run_v1* runs, size_t run_count) {
+  return create_paragraph(context, options, runs, run_count);
 }
 
 plainroot_render_text_paragraph_layout*

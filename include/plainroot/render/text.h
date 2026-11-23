@@ -477,6 +477,15 @@ typedef struct plainroot_render_text_run_v1 {
   uint32_t utf8_length;
 } plainroot_render_text_run_v1;
 
+/* Overrides apply only to this run. A null context and zero weight inherit
+ * the paragraph defaults. The override context is borrowed during creation. */
+typedef struct plainroot_render_text_run_v2 {
+  uint32_t struct_size;
+  plainroot_render_text_run_v1 base;
+  const plainroot_render_text_context *context;
+  float font_weight;
+} plainroot_render_text_run_v2;
+
 typedef struct plainroot_render_text_paragraph_options_v1 {
   uint32_t struct_size;
   float max_width; /* Zero disables wrapping. */
@@ -711,6 +720,11 @@ plainroot_render_text_paragraph_layout_create_v2(
     const plainroot_render_text_context *context,
     const plainroot_render_text_paragraph_options_v2 *options,
     const plainroot_render_text_run_v1 *runs, size_t run_count);
+PLAINROOT_RENDER_API plainroot_render_text_paragraph_layout *
+plainroot_render_text_paragraph_layout_create_v3(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_paragraph_options_v2 *options,
+    const plainroot_render_text_run_v2 *runs, size_t run_count);
 PLAINROOT_RENDER_API void plainroot_render_text_paragraph_layout_destroy(
     plainroot_render_text_paragraph_layout *paragraph);
 PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_metrics_v1(
