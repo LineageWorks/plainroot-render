@@ -360,6 +360,73 @@ void check_large_complete_paragraph_slice(
         "rejects complete paragraph context above its explicit byte bound");
 }
 
+void check_wrapped_rtl_paragraph(plainroot_render_text_context* context,
+                                 std::string_view logical_text,
+                                 const std::string& first_line,
+                                 const std::string& second_line) {
+  auto measure = create_layout(context, first_line, PLAINROOT_RENDER_TEXT_LTR, "en");
+  plainroot_render_text_metrics_v1 metrics{};
+  metrics.struct_size = sizeof(metrics);
+  if (!measure || !plainroot_render_text_layout_metrics_v1(measure.get(), &metrics)) {
+    check(false, "measures a line for the paragraph wrap test");
+    return;
+  }
+  plainroot_render_text_paragraph_options_v1 options{};
+  options.struct_size = sizeof(options);
+  options.max_width = metrics.advance_x + 1;
+  options.font_size = 24.0F;
+  options.direction = PLAINROOT_RENDER_TEXT_RTL;
+  options.language = "en";
+  const plainroot_render_text_run_v1 run{sizeof(run), logical_text.data(),
+                                         static_cast<uint32_t>(logical_text.size())};
+  const std::unique_ptr<plainroot_render_text_paragraph_layout,
+      decltype(&plainroot_render_text_paragraph_layout_destroy)> paragraph(
+          plainroot_render_text_paragraph_layout_create_v1(context, &options, &run, 1),
+          plainroot_render_text_paragraph_layout_destroy);
+  plainroot_render_text_paragraph_metrics_v1 paragraph_metrics{};
+  paragraph_metrics.struct_size = sizeof(paragraph_metrics);
+  if (!paragraph || !plainroot_render_text_paragraph_layout_metrics_v1(paragraph.get(),
+          &paragraph_metrics) || paragraph_metrics.line_count != 2) {
+    check(false, "the RTL paragraph wraps onto the two expected lines");
+    return;
+  }
+  std::array<std::string, 2> visual_lines;
+  for (size_t index = 0; index < paragraph_metrics.fragment_count; ++index) {
+    plainroot_render_text_paragraph_fragment_v1 fragment{};
+    fragment.struct_size = sizeof(fragment);
+    if (!plainroot_render_text_paragraph_layout_fragment_v1(paragraph.get(), index, &fragment) ||
+        fragment.run_index != 0 || fragment.source_offset > logical_text.size() ||
+        fragment.source_length > logical_text.size() - fragment.source_offset ||
+        fragment.line_index >= visual_lines.size() || !fragment.layout) {
+      check(false, "each visual fragment identifies its source bytes and line");
+      return;
+    }
+    const auto glyphs = get_glyphs(fragment.layout);
+    for (const auto& glyph : glyphs) {
+      if (glyph.cluster >= fragment.source_length) {
+        check(false, "every fragment glyph cluster is in the fragment's source range");
+        return;
+      }
+      visual_lines[fragment.line_index] += logical_text[fragment.source_offset + glyph.cluster];
+    }
+  }
+  if (visual_lines != std::array{first_line, second_line}) {
+    std::cerr << "Visual lines: [" << visual_lines[0] << "] [" << visual_lines[1] << "]\n";
+    check(false, "the visual glyph order follows the directional runs across the wrap");
+  }
+}
+
+void check_invalid_paragraph(plainroot_render_text_context* context) {
+  plainroot_render_text_paragraph_options_v1 options{};
+  options.struct_size = sizeof(options);
+  options.font_size = 24.0F;
+  options.direction = PLAINROOT_RENDER_TEXT_RTL;
+  const plainroot_render_text_run_v1 invalid{sizeof(invalid), "\xc0\x8a", 2};
+  auto* paragraph = plainroot_render_text_paragraph_layout_create_v1(context, &options, &invalid, 1);
+  check(paragraph == nullptr, "rejects an overlong UTF-8 sequence before processing a line break");
+  plainroot_render_text_paragraph_layout_destroy(paragraph);
+}
+
 }  // namespace
 
 int main() {
@@ -379,5 +446,10 @@ int main() {
                         "creates a mixed Arabic and Latin layout");
   check_mixed_direction(context.get(), "שלום PlainrootDE 123", "he",
                         "creates a mixed Hebrew and Latin layout");
+  check_wrapped_rtl_paragraph(context.get(), "wide one two three four.",
+                              "wide one two", ".three four");
+  check_wrapped_rtl_paragraph(context.get(), "one two three ; four six",
+                              "one two three ;", "four six");
+  check_invalid_paragraph(context.get());
   return failures == 0 ? 0 : 1;
 }

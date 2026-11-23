@@ -160,11 +160,13 @@ character without coverage in the chosen face can still produce glyph zero;
 grapheme-safe intra-run fallback remains future work. Per-run OpenType
 shaping-feature overrides are not exposed. Invalid UTF-8, control characters,
 and line separators are rejected. Empty runs are supported. The paragraph API
-owns line breaking, wrapping, and visual fragment ordering; `plainroot-ui`
-owns widget alignment and caret navigation. Byte clusters describe shaping
-associations and are not a complete caret or hit-testing interface. Immutable
-contexts/layouts can be used from multiple threads; destruction must not race
-access to the same reference.
+owns line breaking, wrapping, and visual fragment ordering. `plainroot-ui`
+owns widget alignment and caret navigation. Paragraph layout resolves bidi
+levels before wrapping and applies visual ordering to each resulting line.
+Fragment boundaries can split a word when its characters resolve to different
+bidi levels. Byte clusters describe shaping associations. Use the caret APIs
+for hit testing. Immutable contexts and layouts can be used from multiple
+threads. Synchronize destruction with access to the same reference.
 
 Text layout V2 adds per-run weight, letter spacing, and line-height options
 without changing the V1 layout contract. Weight uses a font's `wght` variation

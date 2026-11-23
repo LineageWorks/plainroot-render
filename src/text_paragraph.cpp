@@ -3,6 +3,7 @@
 #include "text_internal.hpp"
 
 #include <fribidi.h>
+#include <unicode/utf8.h>
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,6 @@
 #include <memory>
 #include <numeric>
 #include <span>
-#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -32,52 +32,44 @@ struct Token {
   size_t length = 0;
   bool whitespace = false;
   bool line_break = false;
-  plainroot_render_text_layout* layout = nullptr;
-  plainroot_render_text_metrics_v1 metrics{};
-
-  Token() = default;
-  Token(const Token&) = delete;
-  Token& operator=(const Token&) = delete;
-  Token(Token&& other) noexcept
-      : run_index(other.run_index), offset(other.offset),
-        length(other.length), whitespace(other.whitespace),
-        line_break(other.line_break),
-        layout(std::exchange(other.layout, nullptr)), metrics(other.metrics) {}
-  Token& operator=(Token&& other) noexcept {
-    if (this == &other) return *this;
-    plainroot_render_text_layout_destroy(layout);
-    run_index = other.run_index;
-    offset = other.offset;
-    length = other.length;
-    whitespace = other.whitespace;
-    line_break = other.line_break;
-    layout = std::exchange(other.layout, nullptr);
-    metrics = other.metrics;
-    return *this;
-  }
-  ~Token() { plainroot_render_text_layout_destroy(layout); }
+  size_t first_character = 0;
+  size_t first_piece = 0;
+  size_t piece_count = 0;
+  float width = 0;
 };
 
+struct LayoutDestroy {
+  void operator()(plainroot_render_text_layout* layout) const {
+    plainroot_render_text_layout_destroy(layout);
+  }
+};
+
+struct Piece {
+  size_t run_index;
+  size_t offset;
+  size_t length;
+  size_t first_character;
+  size_t character_count;
+  std::unique_ptr<plainroot_render_text_layout, LayoutDestroy> layout{};
+  plainroot_render_text_metrics_v1 metrics{};
+};
+
+struct BidiText {
+  FriBidiParType base;
+  std::vector<FriBidiCharType> types;
+  std::vector<FriBidiLevel> levels;
+};
+
+constexpr uint32_t invalid_codepoint = std::numeric_limits<uint32_t>::max();
+
 uint32_t decode_utf8(const char* text, size_t length, size_t* offset) {
-  const auto first = static_cast<unsigned char>(text[*offset]);
-  uint32_t value = first;
-  size_t extra = 0;
-  if (first >= 0xf0) {
-    value &= 0x07;
-    extra = 3;
-  } else if (first >= 0xe0) {
-    value &= 0x0f;
-    extra = 2;
-  } else if (first >= 0xc0) {
-    value &= 0x1f;
-    extra = 1;
-  }
-  for (size_t index = 0; index < extra && *offset + 1 < length; ++index) {
-    value = (value << 6) |
-            (static_cast<unsigned char>(text[++*offset]) & 0x3f);
-  }
-  ++*offset;
-  return value;
+  const auto* bytes = reinterpret_cast<const uint8_t*>(text + *offset);
+  const auto available = static_cast<int32_t>(std::min<size_t>(4, length - *offset));
+  int32_t consumed = 0;
+  UChar32 value = 0;
+  U8_NEXT(bytes, consumed, available, value);
+  *offset += consumed;
+  return value < 0 ? invalid_codepoint : static_cast<uint32_t>(value);
 }
 
 bool is_break_space(uint32_t codepoint) {
@@ -86,56 +78,45 @@ bool is_break_space(uint32_t codepoint) {
          codepoint == 0x205f || codepoint == 0x3000;
 }
 
-bool shape_token(Token& token, const Run& run,
+bool shape_piece(Piece& piece, const Run& run, FriBidiLevel level,
                  const plainroot_render_text_paragraph_options_v2& options) {
-  const auto part = run.text.substr(token.offset, token.length);
+  const auto text = run.text.substr(piece.offset, piece.length);
   plainroot_render_text_layout_options_v2 layout_options{};
   layout_options.struct_size = sizeof(layout_options);
   layout_options.base.struct_size = sizeof(layout_options.base);
-  layout_options.base.utf8 = part.data();
-  layout_options.base.utf8_length = static_cast<uint32_t>(part.size());
+  layout_options.base.utf8 = text.data();
+  layout_options.base.utf8_length = static_cast<uint32_t>(text.size());
   layout_options.base.font_size = options.base.font_size;
-  layout_options.base.direction = options.base.direction;
+  layout_options.base.direction = FRIBIDI_LEVEL_IS_RTL(level)
+                                      ? PLAINROOT_RENDER_TEXT_RTL
+                                      : PLAINROOT_RENDER_TEXT_LTR;
   layout_options.base.script_tag = options.base.script_tag;
   layout_options.base.language = options.base.language;
   layout_options.font_weight = run.weight;
   layout_options.letter_spacing = options.letter_spacing;
   layout_options.line_height = options.line_height;
-  token.layout = plainroot_render_text_layout_create_v2(run.context, &layout_options);
-  token.metrics.struct_size = sizeof(token.metrics);
-  return token.layout != nullptr &&
-      plainroot_render_text_layout_metrics_v1(token.layout, &token.metrics);
+  piece.layout.reset(plainroot_render_text_layout_create_v2(run.context, &layout_options));
+  piece.metrics.struct_size = sizeof(piece.metrics);
+  return piece.layout && plainroot_render_text_layout_metrics_v1(piece.layout.get(), &piece.metrics);
 }
 
-bool collect_tokens(const plainroot_render_text_paragraph_options_v2& options,
-                    std::span<const Run> runs, std::vector<Token>* tokens) {
+bool collect_tokens(std::span<const Run> runs, std::vector<Token>& tokens) {
   for (size_t run_index = 0; run_index < runs.size(); ++run_index) {
     const auto& run = runs[run_index];
     const auto text = run.text;
     if (run.object_width > 0) {
-      const float limit = options.base.max_width;
-      const float width = limit > 0 ? std::min(run.object_width, limit) : run.object_width;
-      Token token;
-      token.run_index = run_index;
-      token.length = text.size();
-      token.metrics.advance_x = width;
-      token.metrics.ascent = run.object_height * (width / run.object_width);
-      tokens->push_back(std::move(token));
+      tokens.push_back({run_index, 0, text.size()});
       continue;
     }
     size_t offset = 0;
     while (offset < text.size()) {
       const size_t start = offset;
       const uint32_t codepoint = decode_utf8(text.data(), text.size(), &offset);
+      if (codepoint == invalid_codepoint) return false;
       if (codepoint == '\n' || codepoint == '\r') {
         if (codepoint == '\r' && offset < text.size() && text[offset] == '\n')
           ++offset;
-        Token token;
-        token.run_index = run_index;
-        token.offset = start;
-        token.length = offset - start;
-        token.line_break = true;
-        tokens->push_back(std::move(token));
+        tokens.push_back({run_index, start, offset - start, false, true});
         continue;
       }
       const bool whitespace = is_break_space(codepoint);
@@ -144,126 +125,212 @@ bool collect_tokens(const plainroot_render_text_paragraph_options_v2& options,
         size_t next = end;
         const uint32_t next_codepoint =
             decode_utf8(text.data(), text.size(), &next);
+        if (next_codepoint == invalid_codepoint) return false;
         if (next_codepoint == '\n' || next_codepoint == '\r' ||
             is_break_space(next_codepoint) != whitespace)
           break;
         end = next;
       }
-      Token token;
-      token.run_index = run_index;
-      token.offset = start;
-      token.length = end - start;
-      token.whitespace = whitespace;
-      if (!whitespace && !shape_token(token, run, options)) return false;
-      tokens->push_back(std::move(token));
+      tokens.push_back({run_index, start, end - start, whitespace});
       offset = end;
     }
   }
   return true;
 }
 
-void finish_line(plainroot_render_text_paragraph_layout* paragraph,
-                 std::vector<Token>* current, float line_spacing,
+bool resolve_bidi(std::span<Token> tokens, std::span<const Run> runs,
+                  BidiText& bidi) {
+  std::vector<FriBidiChar> characters;
+  std::vector<size_t> boundaries{0};
+  for (auto& token : tokens) {
+    token.first_character = characters.size();
+    if (token.line_break) {
+      boundaries.push_back(characters.size());
+      continue;
+    }
+    const auto& run = runs[token.run_index];
+    if (run.object_width > 0) {
+      characters.push_back(0xfffc);  // Object replacement character.
+      continue;
+    }
+    size_t offset = token.offset;
+    const size_t end = offset + token.length;
+    while (offset < end)
+      characters.push_back(decode_utf8(run.text.data(), end, &offset));
+  }
+  boundaries.push_back(characters.size());
+  bidi.types.resize(characters.size());
+  bidi.levels.resize(characters.size());
+  std::vector<FriBidiBracketType> brackets;
+  for (size_t index = 1; index < boundaries.size(); ++index) {
+    const auto start = boundaries[index - 1];
+    const auto count = boundaries[index] - start;
+    if (count == 0) continue;
+    if (count > static_cast<size_t>(std::numeric_limits<FriBidiStrIndex>::max())) return false;
+    const auto length = static_cast<FriBidiStrIndex>(count);
+    brackets.resize(count);
+    const auto* paragraph = characters.data() + start;
+    auto* types = bidi.types.data() + start;
+    fribidi_get_bidi_types(paragraph, length, types);
+    fribidi_get_bracket_types(paragraph, length, types, brackets.data());
+    auto base = bidi.base;
+    if (fribidi_get_par_embedding_levels_ex(
+            types, brackets.data(), length, &base, bidi.levels.data() + start) == 0)
+      return false;
+  }
+  return true;
+}
+
+bool shape_tokens(std::span<Token> tokens, std::span<const Run> runs,
+                  const BidiText& bidi,
+                  const plainroot_render_text_paragraph_options_v2& options,
+                  std::vector<Piece>& pieces) {
+  for (auto& token : tokens) {
+    if (token.line_break) continue;
+    const auto& run = runs[token.run_index];
+    token.first_piece = pieces.size();
+    if (run.object_width > 0) {
+      const float limit = options.base.max_width;
+      token.width = limit > 0 ? std::min(run.object_width, limit) : run.object_width;
+      Piece object{token.run_index, 0, token.length, token.first_character, 1};
+      object.metrics.advance_x = token.width;
+      object.metrics.ascent = run.object_height * (token.width / run.object_width);
+      pieces.push_back(std::move(object));
+    } else {
+      size_t offset = token.offset;
+      const size_t end = offset + token.length;
+      size_t character = token.first_character;
+      // Preserve the word as one wrapping unit. A change of bidi level inside
+      // it still needs a separate fragment, such as the period in an LTR word
+      // at the end of an RTL paragraph.
+      while (offset < end) {
+        const size_t start = offset;
+        const size_t first = character;
+        const auto level = bidi.levels[character];
+        do {
+          decode_utf8(run.text.data(), end, &offset);
+          ++character;
+        } while (offset < end && bidi.levels[character] == level);
+        Piece piece{token.run_index, start, offset - start, first, character - first};
+        if (!shape_piece(piece, run, level, options)) return false;
+        token.width += piece.metrics.advance_x;
+        pieces.push_back(std::move(piece));
+      }
+    }
+    token.piece_count = pieces.size() - token.first_piece;
+  }
+  return true;
+}
+
+bool finish_line(plainroot_render_text_paragraph_layout& paragraph,
+                 std::span<Piece> pieces, BidiText& bidi, float line_spacing,
                  const plainroot_render_text_metrics_v1& empty_metrics,
-                 std::span<const Run> runs, uint32_t direction,
                  float max_width) {
   float ascent = empty_metrics.ascent;
   float descent = empty_metrics.descent;
   float line_gap = empty_metrics.line_gap;
   float width = 0.0F;
-  for (const auto& token : *current) {
-    if (token.layout == nullptr && runs[token.run_index].object_width == 0) continue;
-    ascent = std::max(ascent, token.metrics.ascent);
-    descent = std::max(descent, token.metrics.descent);
-    line_gap = std::max(line_gap, token.metrics.line_gap);
-    width += token.metrics.advance_x;
+  for (const auto& piece : pieces) {
+    ascent = std::max(ascent, piece.metrics.ascent);
+    descent = std::max(descent, piece.metrics.descent);
+    line_gap = std::max(line_gap, piece.metrics.line_gap);
+    width += piece.metrics.advance_x;
   }
-  const float line_origin = direction == PLAINROOT_RENDER_TEXT_RTL &&
-                                    max_width > width
-                                ? max_width - width
-                                : 0.0F;
-  std::vector<size_t> visual_order(current->size());
-  std::iota(visual_order.begin(), visual_order.end(), 0);
-  std::string logical_text;
-  std::vector<size_t> codepoint_tokens;
-  for (size_t token_index = 0; token_index < current->size(); ++token_index) {
-    const auto& token = (*current)[token_index];
-    const auto& source = runs[token.run_index];
-    const size_t start = logical_text.size();
-    if (source.object_width > 0) logical_text.append("\xef\xbf\xbc");
-    else logical_text.append(source.text.substr(token.offset, token.length));
-    size_t offset = start;
-    const size_t end = logical_text.size();
-    while (offset < end) {
-      decode_utf8(logical_text.data(), end, &offset);
-      codepoint_tokens.push_back(token_index);
-    }
-  }
-  if (!codepoint_tokens.empty() &&
-      codepoint_tokens.size() <=
-          static_cast<size_t>(std::numeric_limits<FriBidiStrIndex>::max())) {
-    std::vector<FriBidiChar> logical;
-    logical.reserve(codepoint_tokens.size());
-    size_t offset = 0;
-    while (offset < logical_text.size())
-      logical.push_back(static_cast<FriBidiChar>(decode_utf8(
-          logical_text.data(), logical_text.size(), &offset)));
-    std::vector<FriBidiStrIndex> logical_to_visual(logical.size());
-    std::vector<FriBidiLevel> levels(logical.size());
-    FriBidiParType base_direction = direction == PLAINROOT_RENDER_TEXT_RTL
-                                        ? FRIBIDI_PAR_RTL
-                                        : FRIBIDI_PAR_LTR;
-    if (fribidi_log2vis(logical.data(),
-                        static_cast<FriBidiStrIndex>(logical.size()),
-                        &base_direction, nullptr, logical_to_visual.data(),
-                        nullptr, levels.data()) != 0) {
-      std::vector<FriBidiStrIndex> token_visual_start(
-          current->size(), std::numeric_limits<FriBidiStrIndex>::max());
-      for (size_t index = 0; index < codepoint_tokens.size(); ++index) {
-        auto& visual_start = token_visual_start[codepoint_tokens[index]];
-        visual_start = std::min(visual_start, logical_to_visual[index]);
-      }
-      std::stable_sort(visual_order.begin(), visual_order.end(),
-                       [&](size_t left, size_t right) {
-                         return token_visual_start[left] <
-                                token_visual_start[right];
-                       });
-    } else if (direction == PLAINROOT_RENDER_TEXT_RTL) {
-      std::reverse(visual_order.begin(), visual_order.end());
-    }
-  } else if (direction == PLAINROOT_RENDER_TEXT_RTL) {
-    std::reverse(visual_order.begin(), visual_order.end());
-  }
-  float consumed_width = 0.0F;
-  const size_t line_index = paragraph->lines.size();
+  const float line_origin = bidi.base == FRIBIDI_PAR_RTL && max_width > width
+                               ? max_width - width : 0.0F;
+  const size_t line_index = paragraph.lines.size();
   const float line_height = ascent + descent + line_gap;
-  const float line_top = paragraph->height;
-  for (size_t token_index : visual_order) {
-    auto& token = (*current)[token_index];
-    const bool object = runs[token.run_index].object_width > 0;
-    if (token.layout == nullptr && !object) continue;
-    plainroot_render_text_paragraph_layout::Fragment fragment;
-    fragment.run_index = token.run_index;
-    fragment.source_offset = token.offset;
-    fragment.source_length = token.length;
-    fragment.line_index = line_index;
-    const float fragment_left = line_origin + consumed_width;
-    fragment.x = fragment_left;
-    fragment.baseline = line_top + ascent;
-    fragment.layout = token.layout;
-    if (object) {
-      fragment.object_width = token.metrics.advance_x;
-      fragment.object_height = token.metrics.ascent;
+  const float baseline = paragraph.height + ascent;
+  if (!pieces.empty()) {
+    const size_t first = pieces.front().first_character;
+    const auto& last = pieces.back();
+    const size_t count = last.first_character + last.character_count - first;
+    std::vector<FriBidiStrIndex> visual_to_logical(count);
+    std::iota(visual_to_logical.begin(), visual_to_logical.end(), 0);
+    // Apply line-level reordering to the levels resolved before wrapping.
+    // Glyph shaping already handles combining marks within each fragment.
+    if (fribidi_reorder_line(0, bidi.types.data() + first,
+            static_cast<FriBidiStrIndex>(count), 0, bidi.base,
+            bidi.levels.data() + first, nullptr, visual_to_logical.data()) == 0)
+      return false;
+
+    std::vector<size_t> character_piece(count);
+    for (size_t index = 0; index < pieces.size(); ++index) {
+      const auto& piece = pieces[index];
+      std::fill_n(character_piece.data() + (piece.first_character - first),
+                  piece.character_count, index);
     }
-    token.layout = nullptr;
-    paragraph->fragments.push_back(fragment);
-    consumed_width += token.metrics.advance_x;
+    float x = line_origin;
+    for (const auto logical : visual_to_logical) {
+      auto& piece = pieces[character_piece[logical]];
+      if (static_cast<size_t>(logical) != piece.first_character - first) continue;
+      plainroot_render_text_paragraph_layout::Fragment fragment;
+      fragment.run_index = piece.run_index;
+      fragment.source_offset = piece.offset;
+      fragment.source_length = piece.length;
+      fragment.line_index = line_index;
+      fragment.x = x;
+      fragment.baseline = baseline;
+      fragment.layout = piece.layout.get();
+      if (!piece.layout) {
+        fragment.object_width = piece.metrics.advance_x;
+        fragment.object_height = piece.metrics.ascent;
+      }
+      paragraph.fragments.push_back(fragment);
+      (void)piece.layout.release();
+      x += piece.metrics.advance_x;
+    }
   }
-  paragraph->lines.push_back({width, line_height, line_top + ascent});
-  paragraph->width = std::max(paragraph->width, width);
-  paragraph->height += line_height;
-  if (line_spacing > 0.0F) paragraph->height += line_spacing;
-  current->clear();
+  paragraph.lines.push_back({width, line_height, baseline});
+  paragraph.width = std::max(paragraph.width, width);
+  paragraph.height += line_height + line_spacing;
+  return true;
+}
+
+bool wrap_paragraph(plainroot_render_text_paragraph_layout& paragraph,
+                    std::span<const Token> tokens, std::span<Piece> pieces,
+                    BidiText& bidi, const plainroot_render_text_paragraph_options_v1& options,
+                    const plainroot_render_text_metrics_v1& empty_metrics) {
+  size_t begin = 0;
+  size_t end = 0;
+  float width = 0;
+  float pending_space = 0;
+  const auto finish = [&] {
+    std::span<Piece> line;
+    if (begin < end) {
+      const size_t first_piece = tokens[begin].first_piece;
+      const auto& last = tokens[end - 1];
+      line = pieces.subspan(first_piece, last.first_piece + last.piece_count - first_piece);
+    }
+    return finish_line(paragraph, line, bidi, options.line_spacing, empty_metrics, options.max_width);
+  };
+  for (size_t index = 0; index < tokens.size(); ++index) {
+    const auto& token = tokens[index];
+    if (token.line_break) {
+      if (!finish()) return false;
+      begin = end = index + 1;
+      pending_space = width = 0;
+      continue;
+    }
+    if (token.whitespace) {
+      pending_space += token.width;
+      continue;
+    }
+    if (options.max_width > 0 && begin < end &&
+        width + pending_space + token.width > options.max_width) {
+      if (!finish()) return false;
+      begin = index;
+      width = token.width;
+    } else {
+      width += pending_space + token.width;
+    }
+    end = index + 1;
+    pending_space = 0;
+  }
+  const bool ends_with_break = !tokens.empty() && tokens.back().line_break;
+  if ((begin < end || paragraph.lines.empty() || ends_with_break) && !finish()) return false;
+  paragraph.height -= options.line_spacing;
+  return true;
 }
 
 template<class SourceRun>
@@ -324,7 +391,14 @@ plainroot_render_text_paragraph_layout* create_paragraph(
       runs.push_back(run);
     }
     std::vector<Token> tokens;
-    if (!collect_tokens(*options, runs, &tokens))
+    if (!collect_tokens(runs, tokens)) return nullptr;
+    const FriBidiParType base = options->base.direction == PLAINROOT_RENDER_TEXT_RTL
+                                   ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
+    BidiText bidi{base, {}, {}};
+    std::vector<Piece> pieces;
+    pieces.reserve(tokens.size());
+    if (!resolve_bidi(tokens, runs, bidi) ||
+        !shape_tokens(tokens, runs, bidi, *options, pieces))
       return nullptr;
     plainroot_render_text_layout_options_v2 empty_options{};
     empty_options.struct_size = sizeof(empty_options);
@@ -336,10 +410,8 @@ plainroot_render_text_paragraph_layout* create_paragraph(
     empty_options.font_weight = options->font_weight;
     empty_options.letter_spacing = options->letter_spacing;
     empty_options.line_height = options->line_height;
-    std::unique_ptr<plainroot_render_text_layout, decltype(
-        &plainroot_render_text_layout_destroy)> empty_layout(
-            plainroot_render_text_layout_create_v2(context, &empty_options),
-            plainroot_render_text_layout_destroy);
+    const std::unique_ptr<plainroot_render_text_layout, LayoutDestroy> empty_layout(
+        plainroot_render_text_layout_create_v2(context, &empty_options));
     if (empty_layout == nullptr) return nullptr;
     plainroot_render_text_metrics_v1 empty_metrics{};
     empty_metrics.struct_size = sizeof(empty_metrics);
@@ -347,69 +419,8 @@ plainroot_render_text_paragraph_layout* create_paragraph(
                                                 &empty_metrics))
       return nullptr;
     auto paragraph = std::make_unique<plainroot_render_text_paragraph_layout>();
-    std::vector<Token> current;
-    std::vector<Token> pending_space;
-    float current_width = 0.0F;
-    bool has_content = false;
-    auto append_pending = [&]() {
-      for (auto& space : pending_space) {
-        if (space.layout != nullptr) {
-          current_width += space.metrics.advance_x;
-          current.push_back(std::move(space));
-        }
-      }
-      pending_space.clear();
-    };
-    auto discard_pending = [&]() {
-      pending_space.clear();
-    };
-    for (auto& token : tokens) {
-      if (token.line_break) {
-        discard_pending();
-        finish_line(paragraph.get(), &current, options->base.line_spacing,
-                    empty_metrics, runs, options->base.direction,
-                    options->base.max_width);
-        current_width = 0.0F;
-        has_content = false;
-        continue;
-      }
-      if (token.whitespace) {
-        // Shape spaces with the same contract as words so their width follows
-        // the selected font. Whitespace-only input still produces line boxes.
-        if (!shape_token(token, runs[token.run_index], *options)) return nullptr;
-        pending_space.push_back(std::move(token));
-        continue;
-      }
-      const float pending_width = [&]() {
-        float width = 0.0F;
-        for (const auto& space : pending_space)
-          if (space.layout != nullptr) width += space.metrics.advance_x;
-        return width;
-      }();
-      const float word_width = token.metrics.advance_x;
-      if (options->base.max_width > 0.0F && has_content &&
-          current_width + pending_width + word_width > options->base.max_width) {
-        discard_pending();
-        finish_line(paragraph.get(), &current, options->base.line_spacing,
-                    empty_metrics, runs, options->base.direction,
-                    options->base.max_width);
-        current_width = 0.0F;
-        has_content = false;
-      } else {
-        append_pending();
-      }
-      current_width += word_width;
-      current.push_back(std::move(token));
-      has_content = true;
-    }
-    discard_pending();
-    const bool ends_with_break = !tokens.empty() && tokens.back().line_break;
-    if (!current.empty() || paragraph->lines.empty() || ends_with_break)
-      finish_line(paragraph.get(), &current, options->base.line_spacing,
-                  empty_metrics, runs, options->base.direction,
-                  options->base.max_width);
-    if (!paragraph->lines.empty() && options->base.line_spacing > 0.0F)
-      paragraph->height -= options->base.line_spacing;
+    if (!wrap_paragraph(*paragraph, tokens, pieces, bidi, options->base, empty_metrics))
+      return nullptr;
     return paragraph.release();
   } catch (...) {
     return nullptr;
