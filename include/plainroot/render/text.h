@@ -486,6 +486,17 @@ typedef struct plainroot_render_text_run_v2 {
   float font_weight;
 } plainroot_render_text_run_v2;
 
+/* Two positive object dimensions lay out an unbreakable inline object.
+ * Its bottom edge sits at the baseline. It scales down proportionally when
+ * wider than the paragraph. The source range identifies the object for
+ * selection. An object uses neutral bidi direction independent of its text. */
+typedef struct plainroot_render_text_run_v3 {
+  uint32_t struct_size;
+  plainroot_render_text_run_v2 base;
+  float object_width;
+  float object_height;
+} plainroot_render_text_run_v3;
+
 typedef struct plainroot_render_text_paragraph_options_v1 {
   uint32_t struct_size;
   float max_width; /* Zero disables wrapping. */
@@ -527,6 +538,14 @@ typedef struct plainroot_render_text_paragraph_fragment_v1 {
   float baseline;
   plainroot_render_text_layout *layout;
 } plainroot_render_text_paragraph_fragment_v1;
+
+/* Inline objects have positive dimensions and a null base.layout. */
+typedef struct plainroot_render_text_paragraph_fragment_v2 {
+  uint32_t struct_size;
+  plainroot_render_text_paragraph_fragment_v1 base;
+  float object_width;
+  float object_height;
+} plainroot_render_text_paragraph_fragment_v2;
 
 typedef struct plainroot_render_text_paragraph_metrics_v1 {
   uint32_t struct_size;
@@ -725,6 +744,11 @@ plainroot_render_text_paragraph_layout_create_v3(
     const plainroot_render_text_context *context,
     const plainroot_render_text_paragraph_options_v2 *options,
     const plainroot_render_text_run_v2 *runs, size_t run_count);
+PLAINROOT_RENDER_API plainroot_render_text_paragraph_layout *
+plainroot_render_text_paragraph_layout_create_v4(
+    const plainroot_render_text_context *context,
+    const plainroot_render_text_paragraph_options_v2 *options,
+    const plainroot_render_text_run_v3 *runs, size_t run_count);
 PLAINROOT_RENDER_API void plainroot_render_text_paragraph_layout_destroy(
     plainroot_render_text_paragraph_layout *paragraph);
 PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_metrics_v1(
@@ -736,6 +760,9 @@ PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_line_v1(
 PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_fragment_v1(
     const plainroot_render_text_paragraph_layout *paragraph, size_t index,
     plainroot_render_text_paragraph_fragment_v1 *fragment);
+PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_fragment_v2(
+    const plainroot_render_text_paragraph_layout *paragraph, size_t index,
+    plainroot_render_text_paragraph_fragment_v2 *fragment);
 
 #ifdef __cplusplus
 }

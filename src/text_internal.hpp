@@ -80,6 +80,8 @@ struct plainroot_render_text_paragraph_layout {
     float x = 0.0F;
     float baseline = 0.0F;
     plainroot_render_text_layout* layout = nullptr;
+    float object_width = 0.0F;
+    float object_height = 0.0F;
   };
   struct Line {
     float width = 0.0F;

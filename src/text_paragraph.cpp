@@ -22,6 +22,8 @@ struct Run {
   std::string_view text;
   const plainroot_render_text_context* context;
   float weight;
+  float object_width = 0.0F;
+  float object_height = 0.0F;
 };
 
 struct Token {
@@ -110,6 +112,17 @@ bool collect_tokens(const plainroot_render_text_paragraph_options_v2& options,
   for (size_t run_index = 0; run_index < runs.size(); ++run_index) {
     const auto& run = runs[run_index];
     const auto text = run.text;
+    if (run.object_width > 0) {
+      const float limit = options.base.max_width;
+      const float width = limit > 0 ? std::min(run.object_width, limit) : run.object_width;
+      Token token;
+      token.run_index = run_index;
+      token.length = text.size();
+      token.metrics.advance_x = width;
+      token.metrics.ascent = run.object_height * (width / run.object_width);
+      tokens->push_back(std::move(token));
+      continue;
+    }
     size_t offset = 0;
     while (offset < text.size()) {
       const size_t start = offset;
@@ -159,7 +172,7 @@ void finish_line(plainroot_render_text_paragraph_layout* paragraph,
   float line_gap = empty_metrics.line_gap;
   float width = 0.0F;
   for (const auto& token : *current) {
-    if (token.layout == nullptr) continue;
+    if (token.layout == nullptr && runs[token.run_index].object_width == 0) continue;
     ascent = std::max(ascent, token.metrics.ascent);
     descent = std::max(descent, token.metrics.descent);
     line_gap = std::max(line_gap, token.metrics.line_gap);
@@ -177,7 +190,8 @@ void finish_line(plainroot_render_text_paragraph_layout* paragraph,
     const auto& token = (*current)[token_index];
     const auto& source = runs[token.run_index];
     const size_t start = logical_text.size();
-    logical_text.append(source.text.substr(token.offset, token.length));
+    if (source.object_width > 0) logical_text.append("\xef\xbf\xbc");
+    else logical_text.append(source.text.substr(token.offset, token.length));
     size_t offset = start;
     const size_t end = logical_text.size();
     while (offset < end) {
@@ -226,7 +240,8 @@ void finish_line(plainroot_render_text_paragraph_layout* paragraph,
   const float line_top = paragraph->height;
   for (size_t token_index : visual_order) {
     auto& token = (*current)[token_index];
-    if (token.layout == nullptr) continue;
+    const bool object = runs[token.run_index].object_width > 0;
+    if (token.layout == nullptr && !object) continue;
     plainroot_render_text_paragraph_layout::Fragment fragment;
     fragment.run_index = token.run_index;
     fragment.source_offset = token.offset;
@@ -236,6 +251,10 @@ void finish_line(plainroot_render_text_paragraph_layout* paragraph,
     fragment.x = fragment_left;
     fragment.baseline = line_top + ascent;
     fragment.layout = token.layout;
+    if (object) {
+      fragment.object_width = token.metrics.advance_x;
+      fragment.object_height = token.metrics.ascent;
+    }
     token.layout = nullptr;
     paragraph->fragments.push_back(fragment);
     consumed_width += token.metrics.advance_x;
@@ -277,15 +296,27 @@ plainroot_render_text_paragraph_layout* create_paragraph(
       if (source.struct_size != sizeof(source)) return nullptr;
       Run run{{}, context, options->font_weight};
       const auto& base = [&]() -> const plainroot_render_text_run_v1& {
-        if constexpr (std::is_same_v<SourceRun, plainroot_render_text_run_v2>) {
-          if (source.context != nullptr) run.context = source.context;
-          if (source.font_weight != 0) run.weight = source.font_weight;
-          return source.base;
-        } else {
+        if constexpr (std::is_same_v<SourceRun, plainroot_render_text_run_v1>) {
           return source;
+        } else {
+          const auto& styled = [&]() -> const plainroot_render_text_run_v2& {
+            if constexpr (std::is_same_v<SourceRun, plainroot_render_text_run_v3>) {
+              run.object_width = source.object_width;
+              run.object_height = source.object_height;
+              return source.base;
+            } else {
+              return source;
+            }
+          }();
+          if (styled.context != nullptr) run.context = styled.context;
+          if (styled.font_weight != 0) run.weight = styled.font_weight;
+          return styled.base;
         }
       }();
       if (base.struct_size != sizeof(base) ||
+          (run.object_width == 0) != (run.object_height == 0) ||
+          !std::isfinite(run.object_width) || run.object_width < 0 || run.object_width > 16384 ||
+          !std::isfinite(run.object_height) || run.object_height < 0 || run.object_height > 16384 ||
           (base.utf8_length != 0 && base.utf8 == nullptr) ||
           !std::isfinite(run.weight) || run.weight < 1.0F || run.weight > 1000.0F)
         return nullptr;
@@ -390,6 +421,17 @@ plainroot_render_text_paragraph_layout* create_paragraph(
 extern "C" {
 
 plainroot_render_text_paragraph_layout*
+plainroot_render_text_paragraph_layout_create_v4(
+    const plainroot_render_text_context* context,
+    const plainroot_render_text_paragraph_options_v2* options,
+    const plainroot_render_text_run_v3* runs, size_t run_count) {
+  if (runs != nullptr)
+    for (size_t index = 0; index < run_count; ++index)
+      if (runs[index].base.struct_size != sizeof(runs[index].base)) return nullptr;
+  return create_paragraph(context, options, runs, run_count);
+}
+
+plainroot_render_text_paragraph_layout*
 plainroot_render_text_paragraph_layout_create_v3(
     const plainroot_render_text_context* context,
     const plainroot_render_text_paragraph_options_v2* options,
@@ -458,6 +500,17 @@ int plainroot_render_text_paragraph_layout_fragment_v1(
   *fragment = {sizeof(*fragment), source.run_index, source.source_offset,
                source.source_length, source.line_index, source.x,
                source.baseline, source.layout};
+  return 1;
+}
+
+int plainroot_render_text_paragraph_layout_fragment_v2(
+    const plainroot_render_text_paragraph_layout* paragraph, size_t index,
+    plainroot_render_text_paragraph_fragment_v2* fragment) {
+  if (fragment == nullptr || fragment->struct_size != sizeof(*fragment) ||
+      !plainroot_render_text_paragraph_layout_fragment_v1(paragraph, index, &fragment->base))
+    return 0;
+  fragment->object_width = paragraph->fragments[index].object_width;
+  fragment->object_height = paragraph->fragments[index].object_height;
   return 1;
 }
 
