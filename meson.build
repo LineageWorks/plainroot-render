@@ -90,6 +90,7 @@ shape_command_tests = executable(
   'tests/shape_commands_test.cpp',
   dependencies: declare_dependency(link_with: render_library,
                                    include_directories: include_directories('include')),
+  build_by_default: get_option('build_tests'),
 )
 test('render shape command validation', shape_command_tests)
 
@@ -98,6 +99,7 @@ path_command_tests = executable(
   'tests/path_commands_test.cpp',
   dependencies: declare_dependency(link_with: render_library,
                                    include_directories: include_directories('include')),
+  build_by_default: get_option('build_tests'),
 )
 test('render path command validation and ownership', path_command_tests)
 
@@ -106,6 +108,7 @@ transform_command_tests = executable(
   'tests/transform_commands_test.cpp',
   dependencies: declare_dependency(link_with: render_library,
                                    include_directories: include_directories('include')),
+  build_by_default: get_option('build_tests'),
 )
 test('render affine transform command scopes', transform_command_tests)
 
@@ -116,6 +119,7 @@ canvas_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('native C++ Canvas command recording, clipping, and scopes', canvas_tests)
 
@@ -126,6 +130,7 @@ text_bidi_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render Arabic shaping and mixed RTL text placement', text_bidi_tests)
 
@@ -136,6 +141,7 @@ text_caret_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render grapheme caret stops and bidi affinity', text_caret_tests)
 
@@ -146,6 +152,7 @@ text_ascii_summary_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render cached ASCII paragraph summary windows', text_ascii_summary_tests)
 
@@ -156,6 +163,7 @@ text_uniform_summary_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render cached uniform Unicode paragraph summary windows',
      text_uniform_summary_tests)
@@ -167,6 +175,7 @@ text_uniform_bidi_context_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render uniform-summary windows with bidi context',
      text_uniform_bidi_context_tests)
@@ -178,6 +187,7 @@ text_visual_window_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render bounded bidi-aware visual windows', text_visual_window_tests)
 
@@ -188,6 +198,7 @@ text_visual_window_long_paragraph_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render bounded windows in long mixed-script paragraphs',
      text_visual_window_long_paragraph_tests)
@@ -199,6 +210,7 @@ text_visual_window_weak_neutral_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render weak and neutral context beyond the complete-paragraph bound',
      text_visual_window_weak_neutral_tests,
@@ -211,6 +223,7 @@ text_visual_paragraph_range_layout_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render bounded visual paragraph range layout positions',
      text_visual_paragraph_range_layout_tests,
@@ -223,6 +236,7 @@ text_visual_paragraph_cancel_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('render cancellable visual paragraph analysis',
      text_visual_paragraph_cancel_tests)
@@ -241,6 +255,7 @@ text_bidi_explicit_window_tests = executable(
     include_directories: include_directories('include', 'src'),
     dependencies: [icu_dep, icu_uc_dep],
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('bounded explicit bidi analysis windows', text_bidi_explicit_window_tests,
      timeout: 120)
@@ -264,6 +279,7 @@ text_bidi_source_tests = executable(
     include_directories: include_directories('include', 'src'),
     dependencies: [icu_dep, icu_uc_dep],
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('file-backed bounded bidi analysis source', text_bidi_source_tests,
      timeout: 120)
@@ -275,6 +291,7 @@ text_bidi_source_api_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('C ABI for bounded file-backed bidi analysis', text_bidi_source_api_tests,
      timeout: 120)
@@ -286,6 +303,7 @@ text_bidi_source_visual_order_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('source-backed global bidi visual ordering',
      text_bidi_source_visual_order_tests, timeout: 120)
@@ -297,6 +315,7 @@ text_bidi_source_layout_tests = executable(
     link_with: render_library,
     include_directories: include_directories('include'),
   ),
+  build_by_default: get_option('build_tests'),
 )
 test('shape bounded source-backed bidi windows', text_bidi_source_layout_tests,
      timeout: 120)

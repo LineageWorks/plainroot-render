@@ -4,3 +4,6 @@ option(
   value: false,
   description: 'Build the non-installed text layout benchmark',
 )
+
+option('build_tests', type: 'boolean', value: false,
+       description: 'Include test binaries in the default build')
