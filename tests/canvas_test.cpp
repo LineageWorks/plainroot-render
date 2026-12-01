@@ -430,6 +430,14 @@ int main() {
                 wrong_order_list.native_handle()) != 0,
         "keeps the first error while recovery restores list balance");
 
+  plainroot::render::CommandListV2 composed_list;
+  Canvas2D composed(composed_list, {0, 0, 100, 100});
+  auto scale = composed.push_transform({1024, 0, 0, 1, 0, 0});
+  auto excessive_scale = composed.push_transform({1024, 0, 0, 1, 0, 0});
+  check(scale && !excessive_scale && scale.close() && !composed.finish() &&
+            composed.error() == CanvasError::invalid_argument &&
+            plainroot_render_command_list_v2_validate(composed_list.native_handle()),
+        "rejects an excessive composed transform before writing the command");
   plainroot::render::CommandListV2 depth_list;
   Canvas2D depth_canvas(depth_list, {0, 0, 100, 100});
   std::array<Canvas2D::Scope, Canvas2D::max_scope_depth> transforms{};

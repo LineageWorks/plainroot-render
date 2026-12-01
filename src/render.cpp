@@ -1,4 +1,4 @@
-#include <plainroot/render/render.h>
+#include <plainroot/render/commands.hpp>
 #include <plainroot/render/text.h>
 
 #include <algorithm>
@@ -48,43 +48,10 @@ bool finite_rect(float x, float y, float width, float height) {
          std::isfinite(height) && width > 0.0F && height > 0.0F;
 }
 
-struct AffineTransform {
-  double a = 1.0;
-  double b = 0.0;
-  double c = 0.0;
-  double d = 1.0;
-  double tx = 0.0;
-  double ty = 0.0;
-};
-
-AffineTransform transform_from_command(const plainroot_render_command_v2& command) {
-  return {command.uv[0], command.uv[1], command.uv[2], command.uv[3],
-          command.base.x, command.base.y};
-}
-
-AffineTransform compose(const AffineTransform& parent,
-                        const AffineTransform& local) {
-  return {
-      parent.a * local.a + parent.c * local.b,
-      parent.b * local.a + parent.d * local.b,
-      parent.a * local.c + parent.c * local.d,
-      parent.b * local.c + parent.d * local.d,
-      parent.a * local.tx + parent.c * local.ty + parent.tx,
-      parent.b * local.tx + parent.d * local.ty + parent.ty,
-  };
-}
-
-bool valid_scope_transform(const AffineTransform& transform) {
-  const auto within = [](double value, double maximum) {
-    return std::isfinite(value) && std::abs(value) <= maximum;
-  };
-  return within(transform.a, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
-         within(transform.b, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
-         within(transform.c, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
-         within(transform.d, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
-         within(transform.tx, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2) &&
-         within(transform.ty, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2);
-}
+using plainroot::render::detail::ScopeTransform;
+using plainroot::render::detail::compose;
+using plainroot::render::detail::transform_from_command;
+using plainroot::render::detail::valid_scope_transform;
 
 bool valid_convex_polygon(const plainroot_render_command_v1& base) {
   if (!finite_rect(base.x, base.y, base.width, base.height) ||
@@ -653,11 +620,11 @@ int plainroot_render_command_list_v2_validate(
     ScopeKind kind;
     uint64_t target_id;
     void* user_tag;
-    AffineTransform previous_transform;
+    ScopeTransform previous_transform;
   };
   std::array<Scope, PLAINROOT_RENDER_MAX_SCOPE_DEPTH_V2> stack{};
   std::size_t depth = 0;
-  AffineTransform current_transform{};
+  ScopeTransform current_transform{};
   const auto route_matches_open_scopes = [&](const plainroot_render_command_v1& base) {
     for (std::size_t index = 0; index < depth; ++index) {
       const auto& open = stack[index];

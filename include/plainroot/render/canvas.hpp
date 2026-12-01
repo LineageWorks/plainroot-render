@@ -426,14 +426,16 @@ class Canvas2D final {
       return {};
     }
     auto command = make_push_transform(route_command(), transform);
-    if (!plainroot_render_command_v2_validate(&command)) {
+    const auto next = detail::compose(current_transform_, detail::transform_from_command(command));
+    if (!plainroot_render_command_v2_validate(&command) || !detail::valid_scope_transform(next)) {
       fail(CanvasError::invalid_argument);
       return {};
     }
     if (!emit_raw(command))
       return {};
     const auto id = next_scope_id_++;
-    scopes_[scope_depth_++] = {id, ScopeKind::transform, active_clip_, true};
+    scopes_[scope_depth_++] = {id, ScopeKind::transform, active_clip_, true, current_transform_};
+    current_transform_ = next;
     ++render_scope_depth_;
     return Scope(this, id);
   }
@@ -489,6 +491,7 @@ class Canvas2D final {
     ScopeKind kind = ScopeKind::clip;
     Rect previous_clip{};
     bool emitted = false;
+    detail::ScopeTransform previous_transform{};
   };
 
   static constexpr std::size_t max_total_scope_depth =
@@ -542,6 +545,7 @@ class Canvas2D final {
         fail(CanvasError::command_rejected);
         return false;
       }
+      if (entry.kind == ScopeKind::transform) current_transform_ = entry.previous_transform;
       --render_scope_depth_;
     }
     --scope_depth_;
@@ -826,6 +830,7 @@ class Canvas2D final {
   std::uint64_t target_id_ = 0;
   void* user_tag_ = nullptr;
   Rect active_clip_{};
+  detail::ScopeTransform current_transform_{};
   std::array<ScopeEntry, max_total_scope_depth> scopes_{};
   std::size_t scope_depth_ = 0;
   std::size_t render_scope_depth_ = 0;

@@ -81,6 +81,48 @@ struct AffineTransform {
   float ty = 0.0F;
 };
 
+namespace detail {
+
+struct ScopeTransform {
+  double a = 1.0;
+  double b = 0.0;
+  double c = 0.0;
+  double d = 1.0;
+  double tx = 0.0;
+  double ty = 0.0;
+};
+
+inline ScopeTransform transform_from_command(const plainroot_render_command_v2& command) {
+  return {command.uv[0], command.uv[1], command.uv[2], command.uv[3],
+          command.base.x, command.base.y};
+}
+
+inline ScopeTransform compose(const ScopeTransform& parent,
+                        const ScopeTransform& local) {
+  return {
+      parent.a * local.a + parent.c * local.b,
+      parent.b * local.a + parent.d * local.b,
+      parent.a * local.c + parent.c * local.d,
+      parent.b * local.c + parent.d * local.d,
+      parent.a * local.tx + parent.c * local.ty + parent.tx,
+      parent.b * local.tx + parent.d * local.ty + parent.ty,
+  };
+}
+
+inline bool valid_scope_transform(const ScopeTransform& transform) {
+  const auto within = [](double value, double maximum) {
+    return std::isfinite(value) && std::abs(value) <= maximum;
+  };
+  return within(transform.a, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.b, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.c, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.d, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) &&
+         within(transform.tx, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2) &&
+         within(transform.ty, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2);
+}
+
+}  // namespace detail
+
 inline CommandV2 make_push_transform(const Command& common,
                                      const AffineTransform& transform) {
   CommandV2 command{};
