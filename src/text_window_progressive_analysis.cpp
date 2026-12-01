@@ -205,7 +205,7 @@ void analyze_progressive_visual_paragraph(
     const auto bidi_started = Clock::now();
     std::size_t bidi_peak_scratch_bytes = analysis->retained_scratch_bytes;
     const auto bidi_status = build_progressive_runs_icu(
-        analysis->logical, analysis->codepoints, paragraph_direction,
+        context, analysis->graphemes, analysis->logical, analysis->codepoints, paragraph_direction,
         options->script_tag, &analysis->script_scratch, &analysis->runs,
         paragraph_scratch_budget_bytes, analysis->retained_scratch_bytes,
         &bidi_peak_scratch_bytes);

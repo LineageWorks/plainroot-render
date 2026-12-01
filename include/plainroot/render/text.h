@@ -74,7 +74,8 @@ typedef struct plainroot_render_text_context_options_v3 {
 
 /* One horizontal UTF-8 run. Direction changes within the run are resolved
  * with the Unicode Bidirectional Algorithm. A V3 context selects an ordered
- * fallback face per script run; the caller handles line breaking, tabs, and
+ * face covering the bidi/script run, or selects a face per extended grapheme
+ * cluster when no face covers the run. The caller handles line breaking, tabs, and
  * wrapping. Invalid UTF-8, control characters, and line separators are
  * rejected. Empty runs are valid.
  * script_tag is an ISO 15924 tag packed most-significant byte first (e.g.

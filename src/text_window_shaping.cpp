@@ -22,23 +22,6 @@ using Clock = std::chrono::steady_clock;
 using HbFont = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
 using HbBuffer = std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>;
 
-bool assign_fallback_fonts(const plainroot_render_text_context *context,
-                           const std::vector<FriBidiChar> &logical,
-                           std::vector<Run> *runs) {
-  if (context == nullptr || context->fonts.empty() || runs == nullptr)
-    return false;
-  for (auto &run : *runs) {
-    if (run.first >= run.end || run.end > logical.size())
-      return false;
-    const auto font_index = text_detail::fallback_font_for(
-        context, logical, run.first, run.end);
-    if (font_index >= context->fonts.size() || font_index > UINT32_MAX)
-      return false;
-    run.font_index = static_cast<std::uint32_t>(font_index);
-  }
-  return true;
-}
-
 Layout shape_item(const plainroot_render_text_context *context,
                   const plainroot_render_text_layout_options_v1 *options,
                   std::size_t item_start, std::size_t item_end,

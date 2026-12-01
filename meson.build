@@ -134,6 +134,16 @@ text_bidi_tests = executable(
 )
 test('render Arabic shaping and mixed RTL text placement', text_bidi_tests)
 
+font_fallback_tests = executable(
+  'plainroot-render-text-font-fallback-tests',
+  'tests/text_font_fallback_test.cpp',
+  link_with: render_library,
+  include_directories: include_directories('include'),
+  build_by_default: get_option('build_tests'),
+)
+test('render grapheme-safe mixed-coverage font fallback', font_fallback_tests,
+  args: files('tests/fonts/Primary.ttf', 'tests/fonts/Secondary.ttf'))
+
 text_caret_tests = executable(
   'plainroot-render-text-caret-tests',
   'tests/text_caret_test.cpp',

@@ -3,6 +3,9 @@
 #include "text_internal.hpp"
 #include "text_font_fallback.hpp"
 #include "text_layout_internal.hpp"
+#include "text_window_visual_internal.hpp"
+
+#include <stdexcept>
 
 #include <fribidi.h>
 #include <hb-ot.h>
@@ -597,6 +600,15 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
       shared_font_fallback = &*local_font_fallback;
     }
     auto& font_fallback = *shared_font_fallback;
+    std::vector<uint32_t> graphemes;
+    const auto is_grapheme_boundary = [&](size_t index) {
+      if (graphemes.empty() &&
+          !plainroot::render::prototype::detail::grapheme_boundaries(
+              {paragraph_utf8, paragraph_utf8_length}, &graphemes))
+        throw std::runtime_error("grapheme segmentation failed");
+      return std::binary_search(graphemes.begin(), graphemes.end(),
+                                paragraph_codepoints[index].byte_offset);
+    };
     std::vector<VisualRun> runs;
     for (size_t first = 0; first < paragraph_codepoints.size();) {
       const bool rtl = FRIBIDI_LEVEL_IS_RTL(paragraph_levels[first]);
@@ -621,21 +633,25 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
       const auto append_selected_script_segment =
           [&](size_t segment_first, size_t segment_end,
               uint32_t script_tag) {
-            const size_t selected_first =
-                std::max(segment_first, item_first_codepoint);
-            const size_t selected_end = std::min(segment_end, item_end_codepoint);
-            if (selected_first >= selected_end) return;
+            if (segment_first >= item_end_codepoint || segment_end <= item_first_codepoint)
+              return;
+            font_fallback.for_each_run(
+                paragraph_logical, segment_first, segment_end, is_grapheme_boundary,
+                [&](size_t font_first, size_t font_end, size_t font_index) {
+                  const size_t selected_first =
+                      std::max(font_first, item_first_codepoint);
+                  const size_t selected_end = std::min(font_end, item_end_codepoint);
+                  if (selected_first >= selected_end) return;
 
-            const auto font_index = font_fallback.font_index_for(
-                paragraph_logical, segment_first, segment_end);
-            FriBidiStrIndex selected_visual_first =
-                paragraph_logical_to_visual[selected_first];
-            for (size_t index = selected_first + 1; index < selected_end; ++index)
-              selected_visual_first = std::min(
-                  selected_visual_first, paragraph_logical_to_visual[index]);
-            runs.push_back({selected_first - item_first_codepoint,
-                            selected_end - item_first_codepoint,
-                            selected_visual_first, rtl, script_tag, font_index});
+                  FriBidiStrIndex selected_visual_first =
+                      paragraph_logical_to_visual[selected_first];
+                  for (size_t index = selected_first + 1; index < selected_end; ++index)
+                    selected_visual_first = std::min(
+                        selected_visual_first, paragraph_logical_to_visual[index]);
+                  runs.push_back({selected_first - item_first_codepoint,
+                                  selected_end - item_first_codepoint,
+                                  selected_visual_first, rtl, script_tag, font_index});
+                });
           };
 
       uint32_t preceding_strong_script = 0;
@@ -662,6 +678,10 @@ static plainroot_render_text_layout* create_text_layout_with_context_v1(
           continue;
         }
         if (script_tag == segment_script_tag) continue;
+        if (context->fonts.size() > 1 && !is_grapheme_boundary(index)) {
+          preceding_strong_script = segment_script_tag;
+          continue;
+        }
 
         append_selected_script_segment(segment_first, index,
                                        segment_script_tag);

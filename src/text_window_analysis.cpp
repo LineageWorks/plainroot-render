@@ -1,4 +1,5 @@
 #include "text_window_internal.hpp"
+#include "text_font_fallback.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -107,6 +108,8 @@ static std::uint32_t script_tag_for(hb_script_t script) {
 
 template <typename VisualIndex>
 static bool append_script_runs_impl(
+    const plainroot_render_text_context *context,
+    const std::vector<std::uint32_t> &graphemes,
     const std::vector<Codepoint> &codepoints,
     const std::vector<FriBidiChar> &logical,
     const std::vector<VisualIndex> &logical_to_visual,
@@ -123,6 +126,10 @@ static bool append_script_runs_impl(
     return false;
 
   try {
+    const auto is_boundary = [&](std::size_t index) {
+      return std::binary_search(graphemes.begin(), graphemes.end(),
+                                codepoints[index].byte_start);
+    };
     script_scratch->reserve(codepoints.size());
     script_scratch->resize(codepoints.size());
     for (std::size_t first = 0; first < codepoints.size();) {
@@ -145,6 +152,11 @@ static bool append_script_runs_impl(
         last_strong = tag;
       }
       for (std::size_t index = first; index < end; ++index) {
+        if (index > first && context->fonts.size() > 1 &&
+            (*script_scratch)[index] != (*script_scratch)[index - 1] &&
+            !is_boundary(index)) {
+          (*script_scratch)[index] = (*script_scratch)[index - 1];
+        }
         if ((*script_scratch)[index] != 0)
           continue;
         std::uint32_t inherited = last_strong;
@@ -161,32 +173,35 @@ static bool append_script_runs_impl(
       first = end;
     }
 
+    text_detail::FontFallbackCache fallback(context);
+    const auto visit_runs = [&](auto emit) {
+      for (std::size_t first = 0; first < codepoints.size();) {
+        const bool rtl = FRIBIDI_LEVEL_IS_RTL(levels[first]);
+        const auto script = (*script_scratch)[first];
+        std::size_t end = first + 1;
+        while (end < codepoints.size() &&
+               FRIBIDI_LEVEL_IS_RTL(levels[end]) == rtl &&
+               (*script_scratch)[end] == script)
+          ++end;
+        fallback.for_each_run(logical, first, end, is_boundary, [&](std::size_t start, std::size_t stop, std::size_t face) {
+          emit(start, stop, rtl, script, face);
+        });
+        first = end;
+      }
+    };
     std::size_t run_count = 0;
-    for (std::size_t first = 0; first < codepoints.size();) {
-      const bool rtl = FRIBIDI_LEVEL_IS_RTL(levels[first]);
-      const auto script = (*script_scratch)[first];
-      std::size_t end = first + 1;
-      while (end < codepoints.size() &&
-             FRIBIDI_LEVEL_IS_RTL(levels[end]) == rtl &&
-             (*script_scratch)[end] == script)
-        ++end;
+    visit_runs([&](std::size_t, std::size_t, bool, std::uint32_t, std::size_t) {
       ++run_count;
-      first = end;
-    }
+    });
     if (run_count > std::numeric_limits<std::size_t>::max() / sizeof(Run))
       return false;
     *required_run_bytes = run_count * sizeof(Run);
     if (*required_run_bytes > maximum_run_bytes) return false;
     runs->reserve(run_count);
 
-    for (std::size_t first = 0; first < codepoints.size();) {
-      const bool rtl = FRIBIDI_LEVEL_IS_RTL(levels[first]);
-      const std::uint32_t script = (*script_scratch)[first];
-      std::size_t end = first + 1;
-      while (end < codepoints.size() &&
-             FRIBIDI_LEVEL_IS_RTL(levels[end]) == rtl &&
-             (*script_scratch)[end] == script)
-        ++end;
+    bool valid = true;
+    visit_runs([&](std::size_t first, std::size_t end, bool rtl,
+                   std::uint32_t script, std::size_t face) {
       VisualIndex visual_first = logical_to_visual[first];
       for (std::size_t index = first + 1; index < end; ++index)
         visual_first = std::min(visual_first, logical_to_visual[index]);
@@ -197,17 +212,19 @@ static bool append_script_runs_impl(
       if (first > UINT32_MAX || end > UINT32_MAX ||
           byte_start > UINT32_MAX || byte_end > UINT32_MAX ||
           visual_first < 0 ||
-          static_cast<std::uint64_t>(visual_first) > UINT32_MAX)
-        return false;
+          static_cast<std::uint64_t>(visual_first) > UINT32_MAX || face > UINT32_MAX) {
+        valid = false;
+        return;
+      }
       runs->push_back({static_cast<std::uint32_t>(first),
                        static_cast<std::uint32_t>(end),
                        static_cast<std::uint32_t>(byte_start),
                        static_cast<std::uint32_t>(byte_end),
                        static_cast<std::uint32_t>(visual_first),
                        rtl ? PLAINROOT_RENDER_TEXT_RTL : PLAINROOT_RENDER_TEXT_LTR,
-                       script});
-      first = end;
-    }
+                       script, static_cast<std::uint32_t>(face)});
+    });
+    if (!valid) return false;
     const auto unset = std::numeric_limits<std::uint32_t>::max();
     std::fill(script_scratch->begin(), script_scratch->end(), unset);
     for (std::size_t index = 0; index < runs->size(); ++index) {
@@ -249,7 +266,9 @@ static bool append_script_runs_impl(
   return true;
 }
 
-bool append_script_runs(const std::vector<Codepoint> &codepoints,
+bool append_script_runs(const plainroot_render_text_context *context,
+                        const std::vector<std::uint32_t> &graphemes,
+                        const std::vector<Codepoint> &codepoints,
                         const std::vector<FriBidiChar> &logical,
                         const std::vector<FriBidiStrIndex> &logical_to_visual,
                         const std::vector<FriBidiLevel> &levels,
@@ -259,7 +278,7 @@ bool append_script_runs(const std::vector<Codepoint> &codepoints,
                         std::size_t maximum_run_bytes,
                         std::size_t *required_run_bytes) {
   return append_script_runs_impl(
-      codepoints, logical, logical_to_visual, levels, source_byte_length,
+      context, graphemes, codepoints, logical, logical_to_visual, levels, source_byte_length,
       fallback_script, runs, script_scratch, maximum_run_bytes,
       required_run_bytes);
 }

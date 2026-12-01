@@ -157,12 +157,12 @@ these unhinted bounds because of pixel rounding and hinting. Line advance is
 
 Version 1 contexts contain one font; V2 adds variable-axis coordinates. V3
 contexts accept an ordered set of font faces. Layout selects the first face
-with nominal glyph coverage for each complete bidi/script run, falling back to
-the first face when no face covers the entire run. This keeps shaping and font
-selection together and makes the choice deterministic for a given font set;
-font discovery stays with consumers such as `plainroot-toolkit`. A rare
-character without coverage in the chosen face can still produce glyph zero;
-grapheme-safe intra-run fallback remains future work. Per-run OpenType
+with nominal glyph coverage for each complete bidi/script run. When coverage
+is split across faces, layout chooses the first covering face for each Unicode
+extended grapheme cluster. Adjacent clusters assigned the same face shape
+together, preserving contextual shaping within that span. A cluster that no
+face covers stays on the primary face and may show a missing glyph. Font
+discovery stays with consumers such as `plainroot-toolkit`. Per-run OpenType
 shaping-feature overrides are not exposed. Invalid UTF-8, control characters,
 and line separators are rejected. Empty runs are supported. The paragraph API
 owns line breaking, wrapping, and visual fragment ordering. `plainroot-ui`

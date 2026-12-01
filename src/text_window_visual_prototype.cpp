@@ -15,7 +15,6 @@
 namespace plainroot::render::prototype {
 using Clock = std::chrono::steady_clock;
 using detail::add_bytes;
-using detail::assign_fallback_fonts;
 using detail::Codepoint;
 using detail::copy_run_carets;
 using detail::grapheme_boundaries;
@@ -100,14 +99,10 @@ shape_visual_window(const plainroot_render_text_context *context,
     std::vector<std::uint32_t> script_scratch;
     std::size_t required_run_bytes = 0;
     if (!detail::append_script_runs(
-            codepoints, logical, logical_to_visual, levels,
+            context, graphemes, codepoints, logical, logical_to_visual, levels,
             options->utf8_length, options->script_tag, &runs, &script_scratch,
             std::numeric_limits<std::size_t>::max(), &required_run_bytes)) {
       result.status = Status::bidi_analysis_failed;
-      return result;
-    }
-    if (!assign_fallback_fonts(context, logical, &runs)) {
-      result.status = Status::unsupported_font_set;
       return result;
     }
     result.bidi_itemization_ms =

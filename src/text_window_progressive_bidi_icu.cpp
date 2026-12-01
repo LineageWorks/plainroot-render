@@ -1,4 +1,5 @@
 #include "text_window_progressive_internal.hpp"
+#include "text_font_fallback.hpp"
 
 #include <unicode/ubidi.h>
 #include <unicode/utypes.h>
@@ -80,6 +81,8 @@ bool append_visual_script_run(std::size_t first, std::size_t end,
 }  // namespace
 
 IcuBidiStatus build_progressive_runs_icu(
+    const plainroot_render_text_context *context,
+    const std::vector<std::uint32_t> &graphemes,
     const std::vector<FriBidiChar> &logical,
     const std::vector<detail::Codepoint> &codepoints,
     std::uint32_t direction, std::uint32_t fallback_script,
@@ -183,6 +186,22 @@ IcuBidiStatus build_progressive_runs_icu(
     if (bidi_run_count <= 0) return IcuBidiStatus::failed;
 
     script_scratch->resize(logical.size());
+    text_detail::FontFallbackCache fallback(context);
+    const auto is_boundary = [&](std::size_t index) {
+      return std::binary_search(graphemes.begin(), graphemes.end(),
+                                codepoints[index].byte_start);
+    };
+    const auto visit_runs = [&](std::size_t first, std::size_t end, auto emit) {
+      while (first < end) {
+        const auto script = (*script_scratch)[first];
+        std::size_t next = first + 1;
+        while (next < end && (*script_scratch)[next] == script) ++next;
+        fallback.for_each_run(logical, first, next, is_boundary, [&](std::size_t start, std::size_t stop, std::size_t) {
+          emit(start, stop, script);
+        });
+        first = next;
+      }
+    };
     std::size_t script_run_count = 0;
     for (int32_t bidi_index = 0; bidi_index < bidi_run_count; ++bidi_index) {
       int32_t logical_start = 0;
@@ -210,13 +229,16 @@ IcuBidiStatus build_progressive_runs_icu(
       for (std::size_t index = first; index < end; ++index) {
         const auto tag = resolved_script(logical[index], &last_strong,
                                          fallback_script);
-        (*script_scratch)[index] = tag;
-        if (index == first || tag != (*script_scratch)[index - 1]) {
-          if (script_run_count == std::numeric_limits<std::size_t>::max())
-            return IcuBidiStatus::resource_limit;
-          ++script_run_count;
+        if (index > first && context->fonts.size() > 1 &&
+            tag != (*script_scratch)[index - 1] && !is_boundary(index)) {
+          (*script_scratch)[index] = last_strong = (*script_scratch)[index - 1];
+        } else {
+          (*script_scratch)[index] = tag;
         }
       }
+      visit_runs(first, end, [&](std::size_t, std::size_t, std::uint32_t) {
+        ++script_run_count;
+      });
     }
 
     std::size_t run_bytes = 0;
@@ -252,33 +274,19 @@ IcuBidiStatus build_progressive_runs_icu(
           unit_to_codepoint[static_cast<std::size_t>(logical_start)]);
       const std::size_t end = static_cast<std::size_t>(
           unit_to_codepoint[unit_end]) + 1;
-      if (bidi_direction == UBIDI_LTR) {
-        for (std::size_t segment_first = first; segment_first < end;) {
-          const std::uint32_t script = (*script_scratch)[segment_first];
-          std::size_t segment_end = segment_first + 1;
-          while (segment_end < end &&
-                 (*script_scratch)[segment_end] == script)
-            ++segment_end;
-          if (!append_visual_script_run(segment_first, segment_end,
-                                        bidi_direction, script,
-                                        &next_visual_first, runs))
-            return IcuBidiStatus::failed;
-          segment_first = segment_end;
-        }
-      } else {
-        for (std::size_t segment_end = end; segment_end > first;) {
-          const std::uint32_t script = (*script_scratch)[segment_end - 1];
-          std::size_t segment_first = segment_end - 1;
-          while (segment_first > first &&
-                 (*script_scratch)[segment_first - 1] == script)
-            --segment_first;
-          if (!append_visual_script_run(segment_first, segment_end,
-                                        bidi_direction, script,
-                                        &next_visual_first, runs))
-            return IcuBidiStatus::failed;
-          segment_end = segment_first;
-        }
-      }
+      const auto initial_size = runs->size();
+      const auto visual_start = next_visual_first;
+      bool valid = true;
+      visit_runs(first, end, [&](std::size_t start, std::size_t stop,
+                                 std::uint32_t script) {
+        valid = valid && append_visual_script_run(start, stop, bidi_direction,
+                                                  script, &next_visual_first, runs);
+        if (valid && bidi_direction == UBIDI_RTL)
+          runs->back().visual_first = static_cast<std::uint32_t>(visual_start + end - stop);
+      });
+      if (!valid) return IcuBidiStatus::failed;
+      if (bidi_direction == UBIDI_RTL)
+        std::reverse(runs->begin() + initial_size, runs->end());
     }
     if (runs->size() != script_run_count ||
         next_visual_first != logical.size())

@@ -75,6 +75,8 @@ static_assert(sizeof(ProgressiveRunRef) == 4 * sizeof(std::uint32_t));
 enum class IcuBidiStatus { ok, resource_limit, failed };
 
 IcuBidiStatus build_progressive_runs_icu(
+    const plainroot_render_text_context *context,
+    const std::vector<std::uint32_t> &graphemes,
     const std::vector<FriBidiChar> &logical,
     const std::vector<detail::Codepoint> &codepoints,
     std::uint32_t direction, std::uint32_t fallback_script,
