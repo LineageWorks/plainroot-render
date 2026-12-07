@@ -416,6 +416,74 @@ void check_wrapped_rtl_paragraph(plainroot_render_text_context* context,
   }
 }
 
+void check_content_paragraph_directions(plainroot_render_text_context* context) {
+  constexpr std::string_view source = "First.\r\nאבג.\r\n\r\n123.\nمرحبا.\nLast.";
+  constexpr std::array expected{PLAINROOT_RENDER_TEXT_LTR, PLAINROOT_RENDER_TEXT_RTL,
+      PLAINROOT_RENDER_TEXT_RTL, PLAINROOT_RENDER_TEXT_RTL, PLAINROOT_RENDER_TEXT_RTL,
+      PLAINROOT_RENDER_TEXT_LTR};
+  plainroot_render_text_paragraph_options_v1 options{};
+  options.struct_size = sizeof(options);
+  options.max_width = 200;
+  options.font_size = 24;
+  const plainroot_render_text_run_v1 run{sizeof(run), source.data(),
+      static_cast<uint32_t>(source.size())};
+  using Paragraph = std::unique_ptr<plainroot_render_text_paragraph_layout,
+      decltype(&plainroot_render_text_paragraph_layout_destroy)>;
+  for (const uint32_t direction : {static_cast<uint32_t>(PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_RTL),
+                                   static_cast<uint32_t>(PLAINROOT_RENDER_TEXT_RTL)}) {
+    options.direction = direction;
+    Paragraph paragraph(plainroot_render_text_paragraph_layout_create_v1(context, &options, &run, 1),
+                        plainroot_render_text_paragraph_layout_destroy);
+    plainroot_render_text_paragraph_metrics_v1 metrics{};
+    metrics.struct_size = sizeof(metrics);
+    if (!paragraph || !plainroot_render_text_paragraph_layout_metrics_v1(paragraph.get(), &metrics) ||
+        metrics.line_count != expected.size()) {
+      check(false, "preserves CRLF and blank lines inside the styled text");
+      return;
+    }
+    const bool automatic = direction == PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_RTL;
+    for (size_t index = 0; index < expected.size(); ++index) {
+      const uint32_t want = automatic ? expected[index] : PLAINROOT_RENDER_TEXT_RTL;
+      check(plainroot_render_text_paragraph_layout_line_direction_v1(paragraph.get(), index) == want,
+            "resolves the direction of each paragraph and respects a forced direction");
+    }
+    check(plainroot_render_text_paragraph_layout_line_direction_v1(paragraph.get(), expected.size()) == 0,
+          "an out of range line has no direction");
+    std::array<float, expected.size()> first_x{};
+    first_x.fill(-1.0F);
+    std::array<std::string, expected.size()> glyphs;
+    for (size_t index = 0; index < metrics.fragment_count; ++index) {
+      plainroot_render_text_paragraph_fragment_v1 fragment{};
+      fragment.struct_size = sizeof(fragment);
+      if (!plainroot_render_text_paragraph_layout_fragment_v1(paragraph.get(), index, &fragment) ||
+          fragment.line_index >= expected.size()) {
+        check(false, "reads shaped fragments for the expected lines");
+        return;
+      }
+      auto& x = first_x[fragment.line_index];
+      if (x < 0) x = fragment.x;
+      auto& line = glyphs[fragment.line_index];
+      for (size_t glyph_index = 0; glyph_index < plainroot_render_text_layout_glyph_count(fragment.layout);
+           ++glyph_index) {
+        plainroot_render_text_glyph_v1 glyph{};
+        glyph.struct_size = sizeof(glyph);
+        if (plainroot_render_text_layout_glyph_v1(fragment.layout, glyph_index, &glyph) &&
+            fragment.source_offset + glyph.cluster < source.size())
+          line += source[fragment.source_offset + glyph.cluster];
+      }
+    }
+    if (automatic) {
+      check(glyphs.front() == "First." && glyphs.back() == "Last." &&
+                glyphs[1].starts_with('.') && glyphs[4].starts_with('.') &&
+                first_x.front() == 0.0F && first_x[1] > 0.0F,
+            "places the period and text origin using the line's content direction");
+    } else {
+      check(glyphs.front() == ".First" && first_x.front() > 0.0F,
+            "maintains existing forced RTL text placement");
+    }
+  }
+}
+
 void check_invalid_paragraph(plainroot_render_text_context* context) {
   plainroot_render_text_paragraph_options_v1 options{};
   options.struct_size = sizeof(options);
@@ -450,6 +518,7 @@ int main() {
                               "wide one two", ".three four");
   check_wrapped_rtl_paragraph(context.get(), "one two three ; four six",
                               "one two three ;", "four six");
+  check_content_paragraph_directions(context.get());
   check_invalid_paragraph(context.get());
   return failures == 0 ? 0 : 1;
 }

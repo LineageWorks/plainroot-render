@@ -55,9 +55,9 @@ struct Piece {
 };
 
 struct BidiText {
-  FriBidiParType base;
   std::vector<FriBidiCharType> types;
   std::vector<FriBidiLevel> levels;
+  std::vector<FriBidiParType> paragraph_bases;
 };
 
 constexpr uint32_t invalid_codepoint = std::numeric_limits<uint32_t>::max();
@@ -139,7 +139,7 @@ bool collect_tokens(std::span<const Run> runs, std::vector<Token>& tokens) {
 }
 
 bool resolve_bidi(std::span<Token> tokens, std::span<const Run> runs,
-                  BidiText& bidi) {
+                  FriBidiParType requested_base, BidiText& bidi) {
   std::vector<FriBidiChar> characters;
   std::vector<size_t> boundaries{0};
   for (auto& token : tokens) {
@@ -165,7 +165,11 @@ bool resolve_bidi(std::span<Token> tokens, std::span<const Run> runs,
   for (size_t index = 1; index < boundaries.size(); ++index) {
     const auto start = boundaries[index - 1];
     const auto count = boundaries[index] - start;
-    if (count == 0) continue;
+    auto base = requested_base;
+    if (count == 0) {
+      bidi.paragraph_bases.push_back(base);
+      continue;
+    }
     if (count > static_cast<size_t>(std::numeric_limits<FriBidiStrIndex>::max())) return false;
     const auto length = static_cast<FriBidiStrIndex>(count);
     brackets.resize(count);
@@ -173,10 +177,10 @@ bool resolve_bidi(std::span<Token> tokens, std::span<const Run> runs,
     auto* types = bidi.types.data() + start;
     fribidi_get_bidi_types(paragraph, length, types);
     fribidi_get_bracket_types(paragraph, length, types, brackets.data());
-    auto base = bidi.base;
     if (fribidi_get_par_embedding_levels_ex(
             types, brackets.data(), length, &base, bidi.levels.data() + start) == 0)
       return false;
+    bidi.paragraph_bases.push_back(base);
   }
   return true;
 }
@@ -225,7 +229,7 @@ bool shape_tokens(std::span<Token> tokens, std::span<const Run> runs,
 bool finish_line(plainroot_render_text_paragraph_layout& paragraph,
                  std::span<Piece> pieces, BidiText& bidi, float line_spacing,
                  const plainroot_render_text_metrics_v1& empty_metrics,
-                 float max_width) {
+                 float max_width, FriBidiParType base) {
   float ascent = empty_metrics.ascent;
   float descent = empty_metrics.descent;
   float line_gap = empty_metrics.line_gap;
@@ -236,7 +240,7 @@ bool finish_line(plainroot_render_text_paragraph_layout& paragraph,
     line_gap = std::max(line_gap, piece.metrics.line_gap);
     width += piece.metrics.advance_x;
   }
-  const float line_origin = bidi.base == FRIBIDI_PAR_RTL && max_width > width
+  const float line_origin = FRIBIDI_IS_RTL(base) && max_width > width
                                ? max_width - width : 0.0F;
   const size_t line_index = paragraph.lines.size();
   const float line_height = ascent + descent + line_gap;
@@ -250,7 +254,7 @@ bool finish_line(plainroot_render_text_paragraph_layout& paragraph,
     // Apply line-level reordering to the levels resolved before wrapping.
     // Glyph shaping already handles combining marks within each fragment.
     if (fribidi_reorder_line(0, bidi.types.data() + first,
-            static_cast<FriBidiStrIndex>(count), 0, bidi.base,
+            static_cast<FriBidiStrIndex>(count), 0, base,
             bidi.levels.data() + first, nullptr, visual_to_logical.data()) == 0)
       return false;
 
@@ -281,7 +285,8 @@ bool finish_line(plainroot_render_text_paragraph_layout& paragraph,
       x += piece.metrics.advance_x;
     }
   }
-  paragraph.lines.push_back({width, line_height, baseline});
+  paragraph.lines.push_back({width, line_height, baseline,
+      FRIBIDI_IS_RTL(base) ? PLAINROOT_RENDER_TEXT_RTL : PLAINROOT_RENDER_TEXT_LTR});
   paragraph.width = std::max(paragraph.width, width);
   paragraph.height += line_height + line_spacing;
   return true;
@@ -293,6 +298,7 @@ bool wrap_paragraph(plainroot_render_text_paragraph_layout& paragraph,
                     const plainroot_render_text_metrics_v1& empty_metrics) {
   size_t begin = 0;
   size_t end = 0;
+  size_t paragraph_index = 0;
   float width = 0;
   float pending_space = 0;
   const auto finish = [&] {
@@ -302,12 +308,14 @@ bool wrap_paragraph(plainroot_render_text_paragraph_layout& paragraph,
       const auto& last = tokens[end - 1];
       line = pieces.subspan(first_piece, last.first_piece + last.piece_count - first_piece);
     }
-    return finish_line(paragraph, line, bidi, options.line_spacing, empty_metrics, options.max_width);
+    return finish_line(paragraph, line, bidi, options.line_spacing, empty_metrics,
+                       options.max_width, bidi.paragraph_bases[paragraph_index]);
   };
   for (size_t index = 0; index < tokens.size(); ++index) {
     const auto& token = tokens[index];
     if (token.line_break) {
       if (!finish()) return false;
+      ++paragraph_index;
       begin = end = index + 1;
       pending_space = width = 0;
       continue;
@@ -353,7 +361,9 @@ plainroot_render_text_paragraph_layout* create_paragraph(
       !std::isfinite(options->line_height) || options->line_height < 0.0F ||
       options->line_height > 16384.0F ||
       (options->base.direction != PLAINROOT_RENDER_TEXT_LTR &&
-       options->base.direction != PLAINROOT_RENDER_TEXT_RTL))
+       options->base.direction != PLAINROOT_RENDER_TEXT_RTL &&
+       options->base.direction != PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_LTR &&
+       options->base.direction != PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_RTL))
     return nullptr;
   try {
     std::vector<Run> runs;
@@ -392,19 +402,25 @@ plainroot_render_text_paragraph_layout* create_paragraph(
     }
     std::vector<Token> tokens;
     if (!collect_tokens(runs, tokens)) return nullptr;
-    const FriBidiParType base = options->base.direction == PLAINROOT_RENDER_TEXT_RTL
-                                   ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
-    BidiText bidi{base, {}, {}};
+    FriBidiParType base = FRIBIDI_PAR_LTR;
+    switch (options->base.direction) {
+      case PLAINROOT_RENDER_TEXT_RTL: base = FRIBIDI_PAR_RTL; break;
+      case PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_LTR: base = FRIBIDI_PAR_WLTR; break;
+      case PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_RTL: base = FRIBIDI_PAR_WRTL; break;
+      default: break;
+    }
+    BidiText bidi;
     std::vector<Piece> pieces;
     pieces.reserve(tokens.size());
-    if (!resolve_bidi(tokens, runs, bidi) ||
+    if (!resolve_bidi(tokens, runs, base, bidi) ||
         !shape_tokens(tokens, runs, bidi, *options, pieces))
       return nullptr;
     plainroot_render_text_layout_options_v2 empty_options{};
     empty_options.struct_size = sizeof(empty_options);
     empty_options.base.struct_size = sizeof(empty_options.base);
     empty_options.base.font_size = options->base.font_size;
-    empty_options.base.direction = options->base.direction;
+    empty_options.base.direction = FRIBIDI_IS_RTL(base)
+        ? PLAINROOT_RENDER_TEXT_RTL : PLAINROOT_RENDER_TEXT_LTR;
     empty_options.base.script_tag = options->base.script_tag;
     empty_options.base.language = options->base.language;
     empty_options.font_weight = options->font_weight;
@@ -498,6 +514,12 @@ int plainroot_render_text_paragraph_layout_line_v1(
   const auto& source = paragraph->lines[index];
   *line = {sizeof(*line), source.width, source.height, source.baseline};
   return 1;
+}
+
+uint32_t plainroot_render_text_paragraph_layout_line_direction_v1(
+    const plainroot_render_text_paragraph_layout* paragraph, size_t index) {
+  return paragraph != nullptr && index < paragraph->lines.size()
+      ? paragraph->lines[index].direction : 0;
 }
 
 int plainroot_render_text_paragraph_layout_fragment_v1(

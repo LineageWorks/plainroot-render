@@ -99,6 +99,7 @@ struct plainroot_render_text_paragraph_layout {
     float width = 0.0F;
     float height = 0.0F;
     float baseline = 0.0F;
+    uint32_t direction = PLAINROOT_RENDER_TEXT_LTR;
   };
 
   std::vector<Fragment> fragments;

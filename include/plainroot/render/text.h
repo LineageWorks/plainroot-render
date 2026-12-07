@@ -498,6 +498,14 @@ typedef struct plainroot_render_text_run_v3 {
   float object_height;
 } plainroot_render_text_run_v3;
 
+/* Additional direction values for styled paragraph layout only. The first
+ * strong character determines the base of each hard-break-delimited
+ * paragraph. The selected default applies to paragraphs with no strong text. */
+typedef enum plainroot_render_text_paragraph_default_direction_v1 {
+  PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_LTR = 3,
+  PLAINROOT_RENDER_TEXT_PARAGRAPH_DEFAULT_RTL = 4,
+} plainroot_render_text_paragraph_default_direction_v1;
+
 typedef struct plainroot_render_text_paragraph_options_v1 {
   uint32_t struct_size;
   float max_width; /* Zero disables wrapping. */
@@ -767,6 +775,10 @@ PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_metrics_v1(
 PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_line_v1(
     const plainroot_render_text_paragraph_layout *paragraph, size_t index,
     plainroot_render_text_paragraph_line_v1 *line);
+/* Returns LTR or RTL for the paragraph containing this wrapped line, or
+ * zero for an invalid index or layout. */
+PLAINROOT_RENDER_API uint32_t plainroot_render_text_paragraph_layout_line_direction_v1(
+    const plainroot_render_text_paragraph_layout *paragraph, size_t index);
 PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_fragment_v1(
     const plainroot_render_text_paragraph_layout *paragraph, size_t index,
     plainroot_render_text_paragraph_fragment_v1 *fragment);
