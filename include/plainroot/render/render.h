@@ -1,3 +1,13 @@
+/**
+ * @file
+ * @brief Geometry, color, resources, and draw command records shared by render producers and backends.
+ *
+ * Command records describe drawing for a backend. A producer supplies
+ * coordinates, painter order, and resource references according to the
+ * command version. Resource realization and presentation belong to the
+ * backend.
+ */
+
 #ifndef PLAINROOT_RENDER_RENDER_H
 #define PLAINROOT_RENDER_RENDER_H
 
@@ -85,11 +95,11 @@ typedef enum plainroot_render_path_cap_v2 {
 
 #define PLAINROOT_RENDER_MAX_PATH_SEGMENTS_V2 128u
 
-/* Input strings and spectrum arrays are copied by emit(). */
+/** Input strings and spectrum arrays are copied by emit(). */
 typedef struct plainroot_render_command_v1 {
   uint32_t struct_size;
   uint32_t type;
-  /* Generic routing metadata; the library stores these without interpreting them. */
+  /** Generic routing metadata; the library stores these without interpreting them. */
   uint64_t target_id;
   void *user_tag;
   float color[4];
@@ -112,7 +122,7 @@ typedef struct plainroot_render_command_v1 {
   uint32_t spectrum_count;
 } plainroot_render_command_v1;
 
-/* Additive extension. `base` retains the v1 geometry, color, clip, and target
+/** Additive extension. `base` retains the v1 geometry, color, clip, and target
  * fields. IMAGE uses image_id and normalized UVs. TEXT_LAYOUT uses the
  * immutable backend-neutral layout with its visual left edge at base.x and
  * its baseline at base.y.
@@ -175,7 +185,7 @@ typedef struct plainroot_render_command_v2 {
   plainroot_render_text_layout *layout;
 } plainroot_render_command_v2;
 
-/* Shared validation maxima. Renderer/device-specific limits remain exposed by
+/** Shared validation maxima. Renderer/device-specific limits remain exposed by
  * the selected graphics backend, if it provides a capability query. */
 typedef struct plainroot_render_limits_v1 {
   uint32_t struct_size;
@@ -202,7 +212,7 @@ PLAINROOT_RENDER_API size_t plainroot_render_command_list_count(
 PLAINROOT_RENDER_API int plainroot_render_command_list_emit(
     plainroot_render_command_list *list,
     const plainroot_render_command_v1 *command);
-/* Returned string and spectrum pointers are borrowed until list mutation. */
+/** Returned string and spectrum pointers are borrowed until list mutation. */
 PLAINROOT_RENDER_API int plainroot_render_command_list_get(
     const plainroot_render_command_list *list, size_t index,
     plainroot_render_command_v1 *command);
@@ -214,7 +224,7 @@ PLAINROOT_RENDER_API void plainroot_render_command_list_v2_clear(
     plainroot_render_command_list_v2 *list);
 PLAINROOT_RENDER_API size_t plainroot_render_command_list_v2_count(
     const plainroot_render_command_list_v2 *list);
-/* Verifies balanced layer scopes and their nesting limit for a complete list. */
+/** Verifies balanced layer scopes and their nesting limit for a complete list. */
 PLAINROOT_RENDER_API int plainroot_render_command_list_v2_validate(
     const plainroot_render_command_list_v2 *list);
 PLAINROOT_RENDER_API int plainroot_render_command_v2_validate(
@@ -230,7 +240,7 @@ PLAINROOT_RENDER_API int plainroot_render_limits_v1_get(
 PLAINROOT_RENDER_API int plainroot_render_command_list_v2_emit(
     plainroot_render_command_list_v2 *list,
     const plainroot_render_command_v2 *command);
-/* Returned payload pointers and layout handles are borrowed until mutation. */
+/** Returned payload pointers and layout handles are borrowed until mutation. */
 PLAINROOT_RENDER_API int plainroot_render_command_list_v2_get(
     const plainroot_render_command_list_v2 *list, size_t index,
     plainroot_render_command_v2 *command);

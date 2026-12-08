@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief C++ command-buffer construction and views of renderer-neutral drawing data.
+ */
+
 #ifndef PLAINROOT_RENDER_COMMANDS_HPP
 #define PLAINROOT_RENDER_COMMANDS_HPP
 

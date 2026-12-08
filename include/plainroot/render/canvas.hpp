@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief C++ drawing helpers for constructing canvas commands.
+ */
+
 #ifndef PLAINROOT_RENDER_CANVAS_HPP
 #define PLAINROOT_RENDER_CANVAS_HPP
 

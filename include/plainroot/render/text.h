@@ -1,3 +1,12 @@
+/**
+ * @file
+ * @brief Font and paragraph layout, text shaping, hit testing, and text rendering data.
+ *
+ * Pass explicit UTF-8 byte lengths and font information to shape text. Check
+ * the layout or run version for cluster, positioning, and ownership details
+ * before reusing glyph data.
+ */
+
 #ifndef PLAINROOT_RENDER_TEXT_H
 #define PLAINROOT_RENDER_TEXT_H
 
@@ -26,7 +35,7 @@ typedef enum plainroot_render_text_direction_v1 {
   PLAINROOT_RENDER_TEXT_RTL = 2,
 } plainroot_render_text_direction_v1;
 
-/* V1/V2 are immutable single-font contexts. V3 accepts an ordered set of
+/** V1/V2 are immutable single-font contexts. V3 accepts an ordered set of
  * faces. Font bytes are copied on creation. face_index selects a face of an
  * OpenType collection, not a variable-font named instance. Version 1 uses the
  * font's default variation coordinates. */
@@ -37,14 +46,14 @@ typedef struct plainroot_render_text_context_options_v1 {
   uint32_t face_index;
 } plainroot_render_text_context_options_v1;
 
-/* OpenType variation coordinate in user design units, such as 650 for `wght`.
+/** OpenType variation coordinate in user design units, such as 650 for `wght`.
  * Tags use the OpenType four-byte, most-significant-byte-first encoding. */
 typedef struct plainroot_render_text_variation_v1 {
   uint32_t axis_tag;
   float value;
 } plainroot_render_text_variation_v1;
 
-/* Additive context options. Each axis may appear once; coordinates must be
+/** Additive context options. Each axis may appear once; coordinates must be
  * finite and within the font axis range. Unspecified axes use font defaults. */
 typedef struct plainroot_render_text_context_options_v2 {
   uint32_t struct_size;
@@ -55,7 +64,7 @@ typedef struct plainroot_render_text_context_options_v2 {
   size_t variation_count;
 } plainroot_render_text_context_options_v2;
 
-/* One ordered face in a fallback set. The renderer copies bytes and
+/** One ordered face in a fallback set. The renderer copies bytes and
  * variations; face zero is preferred, later faces are fallback candidates. */
 typedef struct plainroot_render_text_font_source_v1 {
   uint32_t struct_size;
@@ -72,7 +81,7 @@ typedef struct plainroot_render_text_context_options_v3 {
   size_t font_count;
 } plainroot_render_text_context_options_v3;
 
-/* One horizontal UTF-8 run. Direction changes within the run are resolved
+/** One horizontal UTF-8 run. Direction changes within the run are resolved
  * with the Unicode Bidirectional Algorithm. A V3 context selects an ordered
  * face covering the bidi/script run, or selects a face per extended grapheme
  * cluster when no face covers the run. The caller handles line breaking, tabs, and
@@ -92,7 +101,7 @@ typedef struct plainroot_render_text_layout_options_v1 {
   const char *language;
 } plainroot_render_text_layout_options_v1;
 
-/* V2 adds typographic metrics without changing the V1 contract. font_weight
+/** V2 adds typographic metrics without changing the V1 contract. font_weight
  * is a CSS/OpenType-like value in [1, 1000]; variable fonts with a `wght`
  * axis use the nearest supported coordinate. Static faces retain their
  * inherent weight. letter_spacing is added between shaped grapheme clusters.
@@ -106,7 +115,7 @@ typedef struct plainroot_render_text_layout_options_v2 {
   float line_height;
 } plainroot_render_text_layout_options_v2;
 
-/* Exact facts about a complete, simple LTR paragraph whose bytes are all
+/** Exact facts about a complete, simple LTR paragraph whose bytes are all
  * printable ASCII and whose first character is a Latin letter. The caller
  * builds this summary while indexing the paragraph and keeps it associated
  * with that source revision. It lets a bounded paragraph slice retain full-
@@ -121,7 +130,7 @@ typedef struct plainroot_render_text_ascii_summary_v1 {
 
 #define PLAINROOT_RENDER_TEXT_ASCII_SUMMARY_SIMPLE_LTR_V1 1u
 
-/* V3 adds an exact whole-paragraph ASCII summary for the bounded UTF-8 slice
+/** V3 adds an exact whole-paragraph ASCII summary for the bounded UTF-8 slice
  * in base.base. Slice offsets and layout coordinates remain caller-owned and
  * local to the supplied slice. Unsupported or inconsistent summaries fail
  * layout creation instead of silently using a different fallback font. */
@@ -131,7 +140,7 @@ typedef struct plainroot_render_text_layout_options_v3 {
   plainroot_render_text_ascii_summary_v1 paragraph_summary;
 } plainroot_render_text_layout_options_v3;
 
-/* Exact whole-paragraph facts for a bounded slice of a uniformly directed,
+/** Exact whole-paragraph facts for a bounded slice of a uniformly directed,
  * single-script UTF-8 paragraph. codepoints is a sorted, unique list of every
  * Unicode scalar value in the complete paragraph. The caller keeps it tied to
  * the same document revision as the slice. */
@@ -148,7 +157,7 @@ typedef struct plainroot_render_text_uniform_paragraph_summary_v1 {
 
 #define PLAINROOT_RENDER_TEXT_UNIFORM_PARAGRAPH_SUMMARY_V1 1u
 
-/* V4 uses cached paragraph direction, script, and scalar facts to shape a
+/** V4 uses cached paragraph direction, script, and scalar facts to shape a
  * bounded slice with one face that covers the paragraph. Bidi resolution is
  * performed on the supplied slice, so weak-type sequences or bracket pairs
  * split at its boundaries can differ from full-paragraph layout. Use V5 with
@@ -160,7 +169,7 @@ typedef struct plainroot_render_text_layout_options_v4 {
   plainroot_render_text_uniform_paragraph_summary_v1 paragraph_summary;
 } plainroot_render_text_layout_options_v4;
 
-/* V5 additionally provides bounded UTF-8 context around the item in base.
+/** V5 additionally provides bounded UTF-8 context around the item in base.
  * shaping_context_utf8 contains prefix + item + suffix, and
  * shaping_context_item_offset points to the exact item bytes. FriBidi resolves
  * bidi in that context using the summary direction, while HarfBuzz shapes only
@@ -191,7 +200,7 @@ typedef struct plainroot_render_text_layout_options_v5 {
  * item. This does not change the V5/V6 partial-context limit above. */
 #define PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1 (256u * 1024u)
 
-/* V6 applies bounded HarfBuzz context to ordinary mixed-script layout. The
+/** V6 applies bounded HarfBuzz context to ordinary mixed-script layout. The
  * renderer resolves bidi and fallback runs for base.base.utf8; each run is
  * shaped with its matching range in shaping_context_utf8. The caller supplies
  * the paragraph base direction and keeps context from the same source
@@ -204,7 +213,7 @@ typedef struct plainroot_render_text_layout_options_v6 {
   uint32_t shaping_context_item_offset;
 } plainroot_render_text_layout_options_v6;
 
-/* AUTO uses the Unicode paragraph algorithm's default first-strong base
+/** AUTO uses the Unicode paragraph algorithm's default first-strong base
  * direction. LTR and RTL force a paragraph base direction. */
 typedef enum plainroot_render_text_paragraph_direction_v1 {
   PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_AUTO = 0,
@@ -212,7 +221,7 @@ typedef enum plainroot_render_text_paragraph_direction_v1 {
   PLAINROOT_RENDER_TEXT_PARAGRAPH_DIRECTION_RTL = 2,
 } plainroot_render_text_paragraph_direction_v1;
 
-/* V7 uses a complete paragraph snapshot (at most
+/** V7 uses a complete paragraph snapshot (at most
  * PLAINROOT_RENDER_TEXT_COMPLETE_PARAGRAPH_MAX_BYTES_V1 bytes) for bidi
  * resolution and HarfBuzz shaping context, while shaping and retaining only
  * the item in base. paragraph_utf8 must contain one complete paragraph
@@ -227,7 +236,7 @@ typedef struct plainroot_render_text_layout_options_v7 {
   uint32_t paragraph_direction;
 } plainroot_render_text_layout_options_v7;
 
-/* V8 resolves bidi using a bounded context window around the item. The window
+/** V8 resolves bidi using a bounded context window around the item. The window
  * is treated as a paragraph with the supplied base direction; it may omit
  * earlier or later source text. This improves window layout when the relevant
  * bidi state is present in the supplied context, but does not claim full
@@ -245,7 +254,7 @@ typedef struct plainroot_render_text_layout_options_v8 {
 
 #define PLAINROOT_RENDER_TEXT_BIDI_CONTEXT_MAX_BYTES_V1 (160u * 1024u)
 
-/* Positioned glyph origin relative to the run's baseline origin (0,0), with
+/** Positioned glyph origin relative to the run's baseline origin (0,0), with
  * +x right, +y down. Glyph x positions use the run's visual left edge as the
  * origin for both directions; glyph advances retain the shaper's direction.
  * Glyphs are in drawing order, not UTF-8 order. cluster is a UTF-8 byte offset
@@ -264,21 +273,21 @@ typedef struct plainroot_render_text_glyph_v1 {
 typedef struct plainroot_render_text_metrics_v1 {
   uint32_t struct_size;
   float font_size;
-  /* Physical run width; non-negative for both text directions. */
+  /** Physical run width; non-negative for both text directions. */
   float advance_x;
   float advance_y;
   float ascent;
   float descent;
-  /* Font line advance is ascent + descent + line_gap. */
+  /** Font line advance is ascent + descent + line_gap. */
   float line_gap;
-  /* Union of unhinted glyph ink bounds; zero for a run without ink. */
+  /** Union of unhinted glyph ink bounds; zero for a run without ink. */
   float ink_x;
   float ink_y;
   float ink_width;
   float ink_height;
 } plainroot_render_text_metrics_v1;
 
-/* A logical UTF-8 grapheme boundary at a visual x coordinate. LEADING is the
+/** A logical UTF-8 grapheme boundary at a visual x coordinate. LEADING is the
  * side before the grapheme beginning at utf8_offset; TRAILING is the side
  * after the grapheme ending there. At a bidirectional boundary, both stops
  * are retained when the same byte offset has two visual positions. */
@@ -306,13 +315,13 @@ typedef enum plainroot_render_text_visual_window_status_v1 {
   PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_CANCELLED = 8,
 } plainroot_render_text_visual_window_status_v1;
 
-/* Return nonzero when a paragraph analysis should stop. This synchronous
+/** Return nonzero when a paragraph analysis should stop. This synchronous
  * callback runs on the calling thread, must not throw or reenter the renderer,
  * and its user_data must remain valid until the call returns. Analysis checks
  * between bounded stages; ICU work already in progress cannot be interrupted. */
 typedef int (*plainroot_render_text_cancel_requested_fn_v1)(void *user_data);
 
-/* Resolve one immutable paragraph once so callers can request many bounded
+/** Resolve one immutable paragraph once so callers can request many bounded
  * visual windows without repeating UTF-8 decoding, grapheme segmentation, or
  * paragraph bidi/script itemization. The UTF-8 bytes and text context are
  * borrowed and must remain alive and unchanged until the paragraph handle is
@@ -326,7 +335,7 @@ typedef struct plainroot_render_text_visual_paragraph_options_v1 {
   uint64_t scratch_budget_bytes;
 } plainroot_render_text_visual_paragraph_options_v1;
 
-/* V2 separates the paragraph's AUTO/LTR/RTL base direction from the shaping
+/** V2 separates the paragraph's AUTO/LTR/RTL base direction from the shaping
  * options' required fallback direction. This preserves first-strong paragraph
  * resolution while keeping the shaping contract explicit. */
 typedef struct plainroot_render_text_visual_paragraph_options_v2 {
@@ -349,7 +358,7 @@ typedef struct plainroot_render_text_visual_paragraph_metrics_v1 {
   double bidi_itemization_ms;
 } plainroot_render_text_visual_paragraph_metrics_v1;
 
-/* A per-viewport request against reusable paragraph analysis. The scratch
+/** A per-viewport request against reusable paragraph analysis. The scratch
  * budget includes the retained paragraph index plus temporary shaping work.
  * source_bytes_scanned and paragraph analysis timings in the returned window
  * metrics are zero because this request reuses the paragraph handle. */
@@ -365,7 +374,7 @@ typedef struct plainroot_render_text_visual_paragraph_window_options_v1 {
   uint64_t shaping_work_budget_bytes;
 } plainroot_render_text_visual_paragraph_window_options_v1;
 
-/* Shape a bounded logical byte range from a reusable paragraph analysis.
+/** Shape a bounded logical byte range from a reusable paragraph analysis.
  * document_byte_start/end are absolute offsets in the paragraph's document
  * coordinate space and must fall on grapheme boundaries. The returned normal
  * text layout owns the range text and exposes ordinary glyph and caret APIs.
@@ -379,7 +388,7 @@ typedef struct plainroot_render_text_visual_paragraph_range_layout_options_v1 {
   uint64_t output_budget_bytes;
 } plainroot_render_text_visual_paragraph_range_layout_options_v1;
 
-/* V2 keeps the V1 absolute offsets, grapheme-aligned endpoints, and 64 KiB
+/** V2 keeps the V1 absolute offsets, grapheme-aligned endpoints, and 64 KiB
  * range maximum. It preserves paragraph-relative visual positions when
  * selected logical bytes occupy discontiguous visual ranges. It shapes omitted
  * runs and full runs partially intersected by the selection, retaining only
@@ -394,7 +403,7 @@ typedef struct plainroot_render_text_visual_paragraph_range_layout_options_v2 {
   uint64_t additional_shape_input_budget_bytes;
 } plainroot_render_text_visual_paragraph_range_layout_options_v2;
 
-/* A bounded visual viewport over one complete logical paragraph. The input
+/** A bounded visual viewport over one complete logical paragraph. The input
  * bytes remain caller-owned for the call. The renderer resolves paragraph
  * bidi/script/fallback, then retains only complete glyph clusters around the
  * document-absolute anchor. The returned x coordinates place that anchor at
@@ -429,10 +438,10 @@ typedef struct plainroot_render_text_visual_window_metrics_v1 {
   size_t caret_count;
   size_t glyph_count;
   uint64_t shaped_source_bytes;
-  /* Sum of unique source spans analyzed; repeated internal passes are not
+  /** Sum of unique source spans analyzed; repeated internal passes are not
    * counted again. */
   uint64_t source_bytes_scanned;
-  /* Peak paragraph scratch estimate across the bidi and shaping phases. */
+  /** Peak paragraph scratch estimate across the bidi and shaping phases. */
   uint64_t paragraph_scratch_bytes_estimate;
   uint64_t output_bytes_estimate;
   uint64_t expansion_iterations;
@@ -468,7 +477,7 @@ typedef struct plainroot_render_text_visual_window_caret_v1 {
   float x;
 } plainroot_render_text_visual_window_caret_v1;
 
-/* One source run in a paragraph. Runs are shaped independently, so callers
+/** One source run in a paragraph. Runs are shaped independently, so callers
  * can apply styles and links to run boundaries without leaking those concepts
  * into the renderer. The paragraph layout places their shaped fragments on
  * shared lines and provides source byte ranges for selection and hit-testing. */
@@ -478,7 +487,7 @@ typedef struct plainroot_render_text_run_v1 {
   uint32_t utf8_length;
 } plainroot_render_text_run_v1;
 
-/* Overrides apply only to this run. A null context and zero weight inherit
+/** Overrides apply only to this run. A null context and zero weight inherit
  * the paragraph defaults. The override context is borrowed during creation. */
 typedef struct plainroot_render_text_run_v2 {
   uint32_t struct_size;
@@ -487,7 +496,7 @@ typedef struct plainroot_render_text_run_v2 {
   float font_weight;
 } plainroot_render_text_run_v2;
 
-/* Two positive object dimensions lay out an unbreakable inline object.
+/** Two positive object dimensions lay out an unbreakable inline object.
  * Its bottom edge sits at the baseline. It scales down proportionally when
  * wider than the paragraph. The source range identifies the object for
  * selection. An object uses neutral bidi direction independent of its text. */
@@ -498,7 +507,7 @@ typedef struct plainroot_render_text_run_v3 {
   float object_height;
 } plainroot_render_text_run_v3;
 
-/* Additional direction values for styled paragraph layout only. The first
+/** Additional direction values for styled paragraph layout only. The first
  * strong character determines the base of each hard-break-delimited
  * paragraph. The selected default applies to paragraphs with no strong text. */
 typedef enum plainroot_render_text_paragraph_default_direction_v1 {
@@ -508,15 +517,15 @@ typedef enum plainroot_render_text_paragraph_default_direction_v1 {
 
 typedef struct plainroot_render_text_paragraph_options_v1 {
   uint32_t struct_size;
-  float max_width; /* Zero disables wrapping. */
+  float max_width; /**< Zero disables wrapping. */
   float font_size;
-  float line_spacing; /* Additional logical units between lines. */
+  float line_spacing; /**< Additional logical units between lines. */
   uint32_t direction;
   uint32_t script_tag;
   const char *language;
 } plainroot_render_text_paragraph_options_v1;
 
-/* V2 adds the same run typography controls as text layout V2. line_height is
+/** V2 adds the same run typography controls as text layout V2. line_height is
  * the minimum baseline advance; line_spacing remains additive. */
 typedef struct plainroot_render_text_paragraph_options_v2 {
   uint32_t struct_size;
@@ -533,7 +542,7 @@ typedef struct plainroot_render_text_paragraph_line_v1 {
   float baseline;
 } plainroot_render_text_paragraph_line_v1;
 
-/* Fragment positions are relative to the paragraph's top-left. The layout is
+/** Fragment positions are relative to the paragraph's top-left. The layout is
  * borrowed from the paragraph and remains valid until it is destroyed. Source
  * offsets and lengths are UTF-8 byte ranges within the corresponding input
  * run. Whitespace omitted at a soft-wrap boundary has no fragment. */
@@ -548,7 +557,7 @@ typedef struct plainroot_render_text_paragraph_fragment_v1 {
   plainroot_render_text_layout *layout;
 } plainroot_render_text_paragraph_fragment_v1;
 
-/* Inline objects have positive dimensions and a null base.layout. */
+/** Inline objects have positive dimensions and a null base.layout. */
 typedef struct plainroot_render_text_paragraph_fragment_v2 {
   uint32_t struct_size;
   plainroot_render_text_paragraph_fragment_v1 base;
@@ -564,7 +573,7 @@ typedef struct plainroot_render_text_paragraph_metrics_v1 {
   size_t fragment_count;
 } plainroot_render_text_paragraph_metrics_v1;
 
-/* Exact copied source for backend rasterization. font_id is a process-local,
+/** Exact copied source for backend rasterization. font_id is a process-local,
  * nonzero identity shared by layouts made with the same context. It is not a
  * persistent identifier. The borrowed bytes live as long as this layout. */
 typedef struct plainroot_render_text_font_v1 {
@@ -575,7 +584,7 @@ typedef struct plainroot_render_text_font_v1 {
   uint32_t face_index;
 } plainroot_render_text_font_v1;
 
-/* V2 font information includes the context's copied variation coordinates.
+/** V2 font information includes the context's copied variation coordinates.
  * The variation pointer is borrowed for as long as the layout is alive. */
 typedef struct plainroot_render_text_font_v2 {
   uint32_t struct_size;
@@ -587,7 +596,7 @@ typedef struct plainroot_render_text_font_v2 {
   size_t variation_count;
 } plainroot_render_text_font_v2;
 
-/* Creation returns NULL on invalid input, unsupported font or allocation
+/** Creation returns NULL on invalid input, unsupported font or allocation
  * failure. Queries return 1 on success and 0 on invalid arguments. Initialize
  * query structs with struct_size = sizeof(struct). No exceptions cross C ABI.
  * Contexts and layouts are immutable and may be read/used concurrently;
@@ -636,7 +645,7 @@ PLAINROOT_RENDER_API plainroot_render_text_layout*
 plainroot_render_text_layout_create_v8(
     const plainroot_render_text_context* context,
     const plainroot_render_text_layout_options_v8* options);
-/* Create an independently retained view for drawing consecutive glyphs in
+/** Create an independently retained view for drawing consecutive glyphs in
  * their original positions. The view shares source text, metrics, caret stops,
  * and fonts. Only glyph enumeration is restricted. Indices are relative to
  * the supplied layout, including when it is already a view. Returns NULL
@@ -645,7 +654,7 @@ PLAINROOT_RENDER_API plainroot_render_text_layout *
 plainroot_render_text_layout_create_glyph_view_v1(
     const plainroot_render_text_layout *layout,
     size_t first_glyph, size_t glyph_count);
-/* Retain returns the same immutable layout; release one reference with destroy.
+/** Retain returns the same immutable layout; release one reference with destroy.
  * This enables command lists and submitted frames to own layout references. */
 PLAINROOT_RENDER_API plainroot_render_text_layout *plainroot_render_text_layout_retain(
     const plainroot_render_text_layout *layout);
@@ -659,7 +668,7 @@ PLAINROOT_RENDER_API size_t plainroot_render_text_layout_glyph_count(
 PLAINROOT_RENDER_API int plainroot_render_text_layout_glyph_v1(
     const plainroot_render_text_layout *layout, size_t index,
     plainroot_render_text_glyph_v1 *glyph);
-/* Returns the copied font used for this glyph. The returned bytes and
+/** Returns the copied font used for this glyph. The returned bytes and
  * variations are borrowed from the immutable layout. */
 PLAINROOT_RENDER_API int plainroot_render_text_layout_glyph_font_v2(
     const plainroot_render_text_layout *layout, size_t index,
@@ -670,10 +679,10 @@ PLAINROOT_RENDER_API int plainroot_render_text_layout_font_v1(
 PLAINROOT_RENDER_API int plainroot_render_text_layout_font_v2(
     const plainroot_render_text_layout *layout,
     plainroot_render_text_font_v2 *font);
-/* Returns borrowed text (also NUL terminated), optionally setting byte length. */
+/** Returns borrowed text (also NUL terminated), optionally setting byte length. */
 PLAINROOT_RENDER_API const char *plainroot_render_text_layout_utf8(
     const plainroot_render_text_layout *layout, uint32_t *length);
-/* Caret stops are ordered visually from left to right. Ligature-internal
+/** Caret stops are ordered visually from left to right. Ligature-internal
  * positions use OpenType caret data when available and proportional positions
  * otherwise. Hit-testing chooses the nearest stop; exact ties choose the first
  * stop in visual order. */
@@ -687,7 +696,7 @@ PLAINROOT_RENDER_API int plainroot_render_text_layout_hit_test_v1(
     const plainroot_render_text_layout *layout, float x,
     plainroot_render_text_caret_stop_v1 *stop);
 
-/* The result owns its fragments and caret map. Fragment layouts are borrowed
+/** The result owns its fragments and caret map. Fragment layouts are borrowed
  * until the visual-window result is destroyed. Invalid request data still
  * returns a result with an explicit status; NULL indicates allocation failure. */
 PLAINROOT_RENDER_API plainroot_render_text_visual_window_v1 *
@@ -714,7 +723,7 @@ PLAINROOT_RENDER_API plainroot_render_text_visual_paragraph_v1 *
 plainroot_render_text_visual_paragraph_create_v2(
     const plainroot_render_text_context *context,
     const plainroot_render_text_visual_paragraph_options_v2 *options);
-/* V3 adds cooperative cancellation for callers running analysis on a worker.
+/** V3 adds cooperative cancellation for callers running analysis on a worker.
  * A cancelled call returns a paragraph handle whose metrics status is
  * PLAINROOT_RENDER_TEXT_VISUAL_WINDOW_CANCELLED. */
 PLAINROOT_RENDER_API plainroot_render_text_visual_paragraph_v1 *
@@ -742,7 +751,7 @@ plainroot_render_text_visual_paragraph_create_range_layout_v2(
     const plainroot_render_text_visual_paragraph_v1 *paragraph,
     const plainroot_render_text_visual_paragraph_range_layout_options_v2 *options);
 
-/* Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
+/** Paragraphs wrap shaped runs together at Unicode whitespace boundaries and
  * explicit line feeds, then resolve visual fragment order with the Unicode
  * Bidirectional Algorithm. Long words remain intact and may exceed max_width.
  * Each fragment owns a normal immutable text layout. No HarfBuzz or renderer
@@ -775,7 +784,7 @@ PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_metrics_v1(
 PLAINROOT_RENDER_API int plainroot_render_text_paragraph_layout_line_v1(
     const plainroot_render_text_paragraph_layout *paragraph, size_t index,
     plainroot_render_text_paragraph_line_v1 *line);
-/* Returns LTR or RTL for the paragraph containing this wrapped line, or
+/** Returns LTR or RTL for the paragraph containing this wrapped line, or
  * zero for an invalid index or layout. */
 PLAINROOT_RENDER_API uint32_t plainroot_render_text_paragraph_layout_line_direction_v1(
     const plainroot_render_text_paragraph_layout *paragraph, size_t index);

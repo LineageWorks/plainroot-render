@@ -1,3 +1,11 @@
+/**
+ * @file
+ * @brief Experimental bidirectional paragraph layout over caller-supplied text sources.
+ *
+ * These declarations support a prototype. Review the owning Render package
+ * before depending on this surface in a released application.
+ */
+
 #ifndef PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PROTOTYPE_H
 #define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_PROTOTYPE_H
 
@@ -49,7 +57,7 @@ typedef enum plainroot_render_text_bidi_source_n0_status_v1 {
   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_N0_BRACKET_STACK_LIMIT_REACHED = 3,
 } plainroot_render_text_bidi_source_n0_status_v1;
 
-/* Stable Plainroot bidi classes. They do not expose ICU or FriBidi enums. */
+/** Stable Plainroot bidi classes. They do not expose ICU or FriBidi enums. */
 typedef enum plainroot_render_text_bidi_class_v1 {
   PLAINROOT_RENDER_TEXT_BIDI_CLASS_UNKNOWN = 0,
   PLAINROOT_RENDER_TEXT_BIDI_CLASS_L = 1,
@@ -77,7 +85,7 @@ typedef enum plainroot_render_text_bidi_class_v1 {
   PLAINROOT_RENDER_TEXT_BIDI_CLASS_PDI = 23,
 } plainroot_render_text_bidi_class_v1;
 
-/* Return OK with a possibly short read; the renderer retries until the
+/** Return OK with a possibly short read; the renderer retries until the
  * requested range is complete. identity and revision identify the immutable
  * byte sequence expected by the caller. Set bytes_read to zero before any
  * early return. The callback must not throw or reenter this API. user_data
@@ -99,7 +107,7 @@ typedef struct plainroot_render_text_bidi_source_v1 {
 typedef struct plainroot_render_text_bidi_source_options_v1 {
   uint32_t struct_size;
   plainroot_render_text_bidi_source_v1 source;
-  /* One of plainroot_render_text_paragraph_direction_v1 from text.h. */
+  /** One of plainroot_render_text_paragraph_direction_v1 from text.h. */
   uint32_t paragraph_direction;
   uint32_t reserved;
 } plainroot_render_text_bidi_source_options_v1;
@@ -130,7 +138,7 @@ typedef struct plainroot_render_text_bidi_source_window_metrics_v1 {
   size_t item_count;
 } plainroot_render_text_bidi_source_window_metrics_v1;
 
-/* Resolved logical neighbors immediately outside a bounded source window.
+/** Resolved logical neighbors immediately outside a bounded source window.
  * This query is independent of the window's visual-run result so clients that
  * do not need caret affinity at clipped bidi boundaries pay no extra reads.
  * A missing edge can mean paragraph boundary, an omitted formatting control,
@@ -163,10 +171,10 @@ typedef struct plainroot_render_text_bidi_source_item_v1 {
 typedef struct plainroot_render_text_bidi_source_visual_run_v1 {
   uint32_t struct_size;
   uint32_t resolved_level;
-  /* Exclusive source-byte range in paragraph coordinates. */
+  /** Exclusive source-byte range in paragraph coordinates. */
   uint64_t byte_start;
   uint64_t byte_end;
-  /* PLAINROOT_RENDER_TEXT_LTR or PLAINROOT_RENDER_TEXT_RTL from text.h. */
+  /** PLAINROOT_RENDER_TEXT_LTR or PLAINROOT_RENDER_TEXT_RTL from text.h. */
   uint32_t direction;
 } plainroot_render_text_bidi_source_visual_run_v1;
 
@@ -182,7 +190,7 @@ typedef enum plainroot_render_text_bidi_source_visual_index_status_v1 {
   PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_STALE = 8,
 } plainroot_render_text_bidi_source_visual_index_status_v1;
 
-/* A run in global left-to-right visual order. byte_start/end remain in
+/** A run in global left-to-right visual order. byte_start/end remain in
  * paragraph logical-byte coordinates. visual_order is the zero-based index
  * returned by get_visual_run_v1. */
 typedef struct plainroot_render_text_bidi_source_global_visual_run_v1 {
@@ -211,7 +219,7 @@ typedef struct plainroot_render_text_bidi_source_visual_index_metrics_v1 {
 #define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_VISUAL_INDEX_MAX_BYTES_V1 \
   (64u * 1024u * 1024u)
 
-/* Shape one bounded source window using the visual runs returned by the
+/** Shape one bounded source window using the visual runs returned by the
  * source-backed bidi analyzer. The run list must cover the window exactly,
  * without gaps or overlaps, and every run boundary must be a grapheme
  * boundary. Runs are supplied in visual left-to-right order. The input UTF-8
@@ -233,7 +241,7 @@ typedef struct plainroot_render_text_bidi_source_layout_options_v1 {
   uint64_t output_budget_bytes;
 } plainroot_render_text_bidi_source_layout_options_v1;
 
-/* V2 optionally supplies the bidi levels immediately outside the source
+/** V2 optionally supplies the bidi levels immediately outside the source
  * window. The layout adds the missing alternate caret affinity at a clipped
  * edge only when the adjacent resolved level has opposite direction parity
  * from the first or last logical visible run. */
@@ -249,7 +257,7 @@ typedef struct plainroot_render_text_bidi_source_layout_options_v2 {
 #define PLAINROOT_RENDER_TEXT_BIDI_SOURCE_LAYOUT_MAX_OUTPUT_BYTES_V1           \
   (16u * 1024u * 1024u)
 
-/* This API is an opt-in prototype. identity and revision must be nonzero.
+/** This API is an opt-in prototype. identity and revision must be nonzero.
  * The create entry point runs synchronously; call it and resolve windows from
  * a worker when the source may be large. The incremental create/advance pair
  * processes bounded source-byte batches and can retain progress across source
@@ -271,7 +279,7 @@ typedef struct plainroot_render_text_bidi_source_layout_options_v2 {
 PLAINROOT_RENDER_API plainroot_render_text_bidi_source_analysis_v1 *
 plainroot_render_text_bidi_source_analysis_create_v1(
     const plainroot_render_text_bidi_source_options_v1 *options);
-/* Create a resumable analysis without scanning the source. Call advance with a
+/** Create a resumable analysis without scanning the source. Call advance with a
  * nonzero byte budget until metrics report OK or a terminal status. If advance
  * returns CANCELLED, metrics remain IN_PROGRESS and a later advance may resume
  * after the source callback's cancellation condition is cleared. Each advance
@@ -301,7 +309,7 @@ plainroot_render_text_bidi_source_analysis_resolve_window_edges_v1(
     uint64_t expected_identity, uint64_t expected_revision,
     uint64_t byte_offset, uint64_t byte_length,
     plainroot_render_text_bidi_source_window_edges_v1 *edges);
-/* Build a bounded global visual-order map from a completed source analysis.
+/** Build a bounded global visual-order map from a completed source analysis.
  * The source analysis must outlive this handle. The map is built in bounded
  * logical windows by visual_index_advance_v1; max_source_bytes is a target
  * batch size, and one UTF-8 code point may be processed beyond it. The map
@@ -329,7 +337,7 @@ plainroot_render_text_bidi_source_visual_index_get_visual_run_v1(
     uint64_t expected_identity, uint64_t expected_revision,
     size_t visual_order,
     plainroot_render_text_bidi_source_global_visual_run_v1 *run);
-/* Find the run touching a caret in logical source coordinates. LEADING selects
+/** Find the run touching a caret in logical source coordinates. LEADING selects
  * the run of the grapheme beginning at byte_offset; TRAILING selects the run
  * of the grapheme ending there. The caller supplies a grapheme-boundary offset
  * from a caret map produced for the same immutable source revision. */
